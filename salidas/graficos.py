@@ -5,6 +5,8 @@ un Axes de matplotlib (ax) y un DataFrame ya consultado, y dibuja en ese ax.
 Así se puede probar desde un script suelto y la interfaz (bloque B) solo tiene que
 crear la Figure, pedirle el ax y meterla en la ventana con FigureCanvasTkAgg.
 """
+from pathlib import Path
+
 import seaborn as sb
 from matplotlib.ticker import MaxNLocator
 
@@ -42,6 +44,24 @@ class GeneradorGraficos:
         ax.text(0.5, 0.5, "No hay sesiones en este rango de fechas",
                 ha="center", va="center", transform=ax.transAxes)
         ax.set_axis_off()
+
+    @staticmethod
+    def guardar_png(figura, ruta):
+        """Guarda la figura como imagen PNG y devuelve la ruta final (Path).
+
+        Método estático: no usa nada del objeto (self), solo la figura que recibe.
+        - Si la ruta no acaba en .png, se le añade (sin quitar lo que ya tenga:
+          'informe.v2' pasa a 'informe.v2.png', no a 'informe.png').
+        - Crea la carpeta de destino si no existe.
+        - dpi=150: más resolución que la pantalla (100), para imprimir o meter en un documento.
+        - bbox_inches="tight": recorta el borde blanco sin cortar títulos ni etiquetas.
+        """
+        ruta = Path(ruta)
+        if ruta.suffix.lower() != ".png":
+            ruta = ruta.with_name(ruta.name + ".png")
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        figura.savefig(ruta, dpi=150, bbox_inches="tight")
+        return ruta
 
     def demanda_frente_stock(self, ax, df, titulo="Demanda pico frente a unidades disponibles"):
         """Barras agrupadas por categoría: demanda pico al lado de las unidades disponibles.
@@ -203,7 +223,7 @@ if __name__ == "__main__":
     # Muestra el gráfico de unidades por sesión con un desplegable para elegir el tipo.
     import tkinter as tk
     from contextlib import closing
-    from tkinter import ttk
+    from tkinter import filedialog, messagebox, ttk
 
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     from matplotlib.figure import Figure
@@ -251,6 +271,26 @@ if __name__ == "__main__":
 
     # <<ComboboxSelected>> salta cuando el usuario elige un valor de la lista.
     selector.bind("<<ComboboxSelected>>", redibujar)
+
+    def guardar():
+        """Pregunta dónde guardar y guarda el gráfico que se ve ahora."""
+        ruta = filedialog.asksaveasfilename(
+            parent=ventana,
+            title="Guardar gráfico como PNG",
+            defaultextension=".png",
+            filetypes=[("Imagen PNG", "*.png")],
+            initialfile=f"unidades_por_sesion_{tipo_elegido.get()}.png",
+        )
+        if not ruta:  # el usuario ha pulsado Cancelar: cadena vacía
+            return
+        try:
+            guardada = generador.guardar_png(figura, ruta)
+        except OSError as error:  # sin permiso, disco lleno, ruta no válida...
+            messagebox.showerror("No se pudo guardar", str(error), parent=ventana)
+        else:
+            messagebox.showinfo("Gráfico guardado", f"Guardado en:\n{guardada}", parent=ventana)
+
+    ttk.Button(barra, text="Guardar PNG", command=guardar).pack(side="right")
     redibujar()
 
     ventana.mainloop()
