@@ -308,6 +308,147 @@ def sesiones_semana(con, fecha_lunes):
     )
 
 
+# Conflictos (equivale a disponibilidad.conflictos del contrato). Dos consultas:
+#
+# 1) MATERIAL: para cada sesión y cada material que pide, el pico de demanda
+#    DURANTE esa sesión (no en todo el día) frente a lo disponible.
+#    activas:      sesiones no canceladas del rango.
+#    instantes:    horas de inicio de las sesiones activas (ahí cae siempre el máximo).
+#    demanda:      en cada instante, unidades de cada material que piden las sesiones en marcha.
+#    pico_sesion:  para la sesión a, el máximo de la demanda en los instantes que caen
+#                  dentro de su horario (a.inicio <= instante < a.fin).
+#    Sale si pedidas >= disponibles: falta (>) o al límite (=).
+#    con_sesiones: las otras sesiones que se solapan con a y piden ese material
+#                  (GROUP_CONCAT las une en un texto "3, 5").
+#
+# 2) ESPACIO: para cada sesión, las otras sesiones no canceladas del mismo día que
+#    se solapan con ella en el mismo espacio.
+#
+# Solape (en las dos): b.inicio < a.fin AND a.inicio < b.fin. Con "<" estricto, dos
+# sesiones contiguas (una acaba 11:10, la otra empieza 11:10) no chocan.
+SQL_CONFLICTOS_MATERIAL = """
+WITH activas AS (
+    SELECT *
+    FROM sesion
+    WHERE estado <> 'cancelada'
+      AND fecha_sesion BETWEEN ? AND ?
+),
+instantes AS (
+    SELECT DISTINCT fecha_sesion, hora_inicio_sesion AS hora
+    FROM activas
+),
+demanda AS (
+    SELECT i.fecha_sesion, i.hora, sm.id_material, SUM(sm.cantidad) AS unidades
+    FROM instantes i
+    JOIN activas c
+      ON c.fecha_sesion = i.fecha_sesion
+     AND c.hora_inicio_sesion <= i.hora
+     AND i.hora < c.hora_fin_sesion
+    JOIN sesion_material sm ON sm.id_sesion = c.id_sesion
+    GROUP BY i.fecha_sesion, i.hora, sm.id_material
+),
+pico_sesion AS (
+    SELECT a.id_sesion, sm.id_material, MAX(d.unidades) AS pedidas
+    FROM activas a
+    JOIN sesion_material sm ON sm.id_sesion = a.id_sesion
+    JOIN demanda d
+      ON d.fecha_sesion = a.fecha_sesion
+     AND d.id_material  = sm.id_material
+     AND a.hora_inicio_sesion <= d.hora
+     AND d.hora < a.hora_fin_sesion
+    GROUP BY a.id_sesion, sm.id_material
+)
+SELECT 'material'                       AS tipo,
+       CASE WHEN ps.pedidas > m.stock_total - m.en_reparacion
+            THEN 'falta' ELSE 'al límite' END AS gravedad,
+       a.fecha_sesion,
+       a.id_sesion,
+       a.hora_inicio_sesion,
+       a.hora_fin_sesion,
+       m.nombre_material                AS recurso,
+       ps.pedidas,
+       m.stock_total - m.en_reparacion  AS disponibles,
+       MAX(ps.pedidas - (m.stock_total - m.en_reparacion), 0) AS falta,
+       (SELECT GROUP_CONCAT(o.id_sesion, ', ')
+        FROM activas o
+        JOIN sesion_material so
+          ON so.id_sesion = o.id_sesion AND so.id_material = ps.id_material
+        WHERE o.fecha_sesion = a.fecha_sesion
+          AND o.id_sesion <> a.id_sesion
+          AND o.hora_inicio_sesion < a.hora_fin_sesion
+          AND a.hora_inicio_sesion < o.hora_fin_sesion) AS con_sesiones
+FROM pico_sesion ps
+JOIN activas a  ON a.id_sesion   = ps.id_sesion
+JOIN material m ON m.id_material = ps.id_material
+WHERE ps.pedidas >= m.stock_total - m.en_reparacion
+"""
+
+SQL_CONFLICTOS_ESPACIO = """
+WITH activas AS (
+    SELECT *
+    FROM sesion
+    WHERE estado <> 'cancelada'
+      AND fecha_sesion BETWEEN ? AND ?
+)
+SELECT 'espacio'            AS tipo,
+       'ocupado'            AS gravedad,
+       a.fecha_sesion,
+       a.id_sesion,
+       a.hora_inicio_sesion,
+       a.hora_fin_sesion,
+       e.nombre_espacio     AS recurso,
+       GROUP_CONCAT(b.id_sesion, ', ') AS con_sesiones
+FROM activas a
+JOIN activas b
+  ON b.fecha_sesion = a.fecha_sesion
+ AND b.id_espacio   = a.id_espacio
+ AND b.id_sesion   <> a.id_sesion
+ AND b.hora_inicio_sesion < a.hora_fin_sesion
+ AND a.hora_inicio_sesion < b.hora_fin_sesion
+JOIN espacio e ON e.id_espacio = a.id_espacio
+GROUP BY a.id_sesion
+"""
+
+COLUMNAS_CONFLICTOS = [
+    "tipo", "gravedad", "fecha_sesion", "id_sesion", "hora_inicio_sesion",
+    "hora_fin_sesion", "recurso", "pedidas", "disponibles", "falta", "con_sesiones",
+]
+
+
+def conflictos(con, fecha_ini, fecha_fin):
+    """Conflictos de material y de espacio entre dos fechas (incluidas), sin canceladas.
+
+    Una fila por sesión y recurso en conflicto. Columnas:
+      tipo         'material' o 'espacio'
+      gravedad     'falta', 'al límite' (material) u 'ocupado' (espacio)
+      fecha_sesion, id_sesion, hora_inicio_sesion, hora_fin_sesion
+      recurso      nombre del material o del espacio
+      pedidas, disponibles, falta   solo en material (vacías en espacio)
+      con_sesiones las otras sesiones implicadas, como texto "3, 5"
+    """
+    params = (str(fecha_ini), str(fecha_fin))
+    material = pd.read_sql_query(SQL_CONFLICTOS_MATERIAL, con, params=params)
+    espacio = pd.read_sql_query(SQL_CONFLICTOS_ESPACIO, con, params=params)
+
+    # Se unen las dos tablas. Las columnas que espacio no tiene quedan vacías (NaN).
+    # Se descartan las tablas vacías antes de concat: si no, pandas avisa de que en el
+    # futuro cambiará cómo trata los DataFrames vacíos.
+    partes = [df for df in (material, espacio) if not df.empty]
+    if not partes:
+        return pd.DataFrame(columns=COLUMNAS_CONFLICTOS)
+    df = pd.concat(partes, ignore_index=True).reindex(columns=COLUMNAS_CONFLICTOS)
+
+    # Int64 (con mayúscula) es el entero de pandas que admite huecos: sin esto, las
+    # columnas con huecos pasarían a decimales (6.0 en vez de 6).
+    for columna in ("pedidas", "disponibles", "falta"):
+        df[columna] = df[columna].astype("Int64")
+
+    return df.sort_values(
+        ["fecha_sesion", "hora_inicio_sesion", "id_sesion", "tipo", "recurso"],
+        ignore_index=True,
+    )
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
