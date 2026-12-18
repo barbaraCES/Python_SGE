@@ -204,6 +204,40 @@ def material_mas_usado(con, fecha_ini, fecha_fin, top=10):
     )
 
 
+# Unidades pedidas por sesión y categoría (para boxplot / violinplot / stripplot).
+# Una fila por cada pareja (sesión, categoría): cada punto del gráfico es una sesión
+# y la caja muestra cómo varía lo que se pide de esa categoría.
+# Si una sesión no pide nada de una categoría, no sale fila (no se mete un 0): el
+# gráfico responde a "cuando se pide esta categoría, ¿cuántas unidades se piden?".
+# Se ordena por id_categoria porque seaborn coloca las categorías del eje en el
+# orden en que aparecen en los datos.
+SQL_UNIDADES_POR_SESION = """
+SELECT s.id_sesion,
+       s.fecha_sesion,
+       c.nombre_categoria AS categoria,
+       SUM(sm.cantidad)   AS unidades
+FROM sesion s
+JOIN sesion_material sm ON sm.id_sesion   = s.id_sesion
+JOIN material m         ON m.id_material  = sm.id_material
+JOIN categoria c        ON c.id_categoria = m.id_categoria
+WHERE s.estado <> 'cancelada'
+  AND s.fecha_sesion BETWEEN ? AND ?
+GROUP BY s.id_sesion, c.id_categoria
+ORDER BY c.id_categoria, s.fecha_sesion, s.hora_inicio_sesion
+"""
+
+
+def unidades_por_sesion(con, fecha_ini, fecha_fin):
+    """Unidades que pide cada sesión de cada categoría, entre dos fechas (incluidas).
+
+    Devuelve un DataFrame con: id_sesion, fecha_sesion, categoria, unidades.
+    Una fila por pareja (sesión, categoría); sin filas con 0.
+    """
+    return pd.read_sql_query(
+        SQL_UNIDADES_POR_SESION, con, params=(str(fecha_ini), str(fecha_fin))
+    )
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
@@ -220,3 +254,6 @@ if __name__ == "__main__":
         print(sesiones_por_dia(con, "2027-01-11", "2027-01-22")["dia"].value_counts(sort=False).to_string())
         print("\nLos 5 materiales más usados, del 11 al 22 de enero de 2027:")
         print(material_mas_usado(con, "2027-01-11", "2027-01-22", top=5).to_string(index=False))
+        print("\nUnidades por sesión: resumen por categoría, del 11 al 22 de enero de 2027:")
+        ups = unidades_por_sesion(con, "2027-01-11", "2027-01-22")
+        print(ups.groupby("categoria", sort=False)["unidades"].describe()[["count", "min", "50%", "max"]].to_string())
