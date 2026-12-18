@@ -167,6 +167,43 @@ def sesiones_por_dia(con, fecha_ini, fecha_fin):
     return df
 
 
+# Material más usado (para el barplot horizontal).
+# Aquí SÍ se suman las unidades de todo el rango: la pregunta es cuánto se usa cada
+# material, no si alcanza el stock en un momento dado (eso es la demanda pico).
+# sesiones = en cuántas sesiones aparece. COUNT(DISTINCT) por claridad: con la clave
+# primaria (id_sesion, id_material) un material no puede salir dos veces en una sesión.
+# Empates: más sesiones primero y luego por id, para que el orden sea siempre el mismo.
+# LIMIT ? admite parámetro; en SQLite, LIMIT -1 significa "sin límite".
+SQL_MATERIAL_MAS_USADO = """
+SELECT m.nombre_material           AS material,
+       c.nombre_categoria          AS categoria,
+       SUM(sm.cantidad)            AS unidades,
+       COUNT(DISTINCT s.id_sesion) AS sesiones
+FROM sesion s
+JOIN sesion_material sm ON sm.id_sesion   = s.id_sesion
+JOIN material m         ON m.id_material  = sm.id_material
+JOIN categoria c        ON c.id_categoria = m.id_categoria
+WHERE s.estado <> 'cancelada'
+  AND s.fecha_sesion BETWEEN ? AND ?
+GROUP BY m.id_material
+ORDER BY unidades DESC, sesiones DESC, m.id_material
+LIMIT ?
+"""
+
+
+def material_mas_usado(con, fecha_ini, fecha_fin, top=10):
+    """Materiales ordenados por unidades pedidas entre dos fechas (incluidas), de más a menos.
+
+    top: cuántos devolver (None = todos).
+    Devuelve un DataFrame con: material, categoria, unidades, sesiones.
+    Solo salen los materiales pedidos al menos una vez en el rango.
+    """
+    limite = -1 if top is None else int(top)
+    return pd.read_sql_query(
+        SQL_MATERIAL_MAS_USADO, con, params=(str(fecha_ini), str(fecha_fin), limite)
+    )
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
@@ -181,3 +218,5 @@ if __name__ == "__main__":
         print(demanda_por_material(con, "2027-01-12", "2027-01-12", "Cámaras").to_string(index=False))
         print("\nSesiones por día de la semana, del 11 al 22 de enero de 2027:")
         print(sesiones_por_dia(con, "2027-01-11", "2027-01-22")["dia"].value_counts(sort=False).to_string())
+        print("\nLos 5 materiales más usados, del 11 al 22 de enero de 2027:")
+        print(material_mas_usado(con, "2027-01-11", "2027-01-22", top=5).to_string(index=False))
