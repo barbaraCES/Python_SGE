@@ -6,11 +6,37 @@ y una ruta. La interfaz (bloque B) solo tiene que pedir la ruta con un diálogo.
 from pathlib import Path
 
 import pandas as pd
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 
 class ExportadorExcel:
     """Convierte DataFrames en archivos .xlsx."""
+
+    # --- Informe semanal --------------------------------------------------------------
+    # Nombres legibles para las cabeceras (columna del DataFrame -> texto en el Excel).
+    CABECERAS_SESIONES = {
+        "id_sesion": "Sesión", "fecha_sesion": "Fecha", "hora_inicio_sesion": "Inicio",
+        "hora_fin_sesion": "Fin", "espacio": "Espacio", "profesor": "Profesor",
+        "titulacion": "Titulación", "modulo": "Módulo", "codigo": "Código",
+        "practica": "Práctica", "estado": "Estado",
+    }
+    CABECERAS_CONFLICTOS = {
+        "fecha_sesion": "Fecha", "id_sesion": "Sesión", "hora_inicio_sesion": "Inicio",
+        "hora_fin_sesion": "Fin", "tipo": "Tipo", "recurso": "Recurso",
+        "gravedad": "Gravedad", "pedidas": "Pedidas", "disponibles": "Disponibles",
+        "falta": "Falta", "con_sesiones": "Choca con",
+    }
+    # Colores en hexadecimal RRGGBB (los mismos tonos que usa Excel en su formato condicional).
+    RELLENO_ROJO = PatternFill(fill_type="solid", start_color="FFC7CE")
+    LETRA_ROJA = Font(color="9C0006")
+    RELLENO_AMBAR = PatternFill(fill_type="solid", start_color="FFEB9C")
+    LETRA_AMBAR = Font(color="9C5700")
+    RELLENO_CABECERA = PatternFill(fill_type="solid", start_color="305496")
+    LETRA_CABECERA = Font(bold=True, color="FFFFFF")
+    LETRA_CANCELADA = Font(italic=True, color="808080")
+    # Gravedad del conflicto -> color. Rojo: falta material o el espacio está ocupado.
+    COLOR_GRAVEDAD = {"falta": "rojo", "ocupado": "rojo", "al límite": "ambar"}
 
     # Excel no admite estos caracteres en el nombre de una hoja, ni más de 31 caracteres.
     CARACTERES_PROHIBIDOS_HOJA = set('[]:*?/\\')
@@ -65,19 +91,127 @@ class ExportadorExcel:
             hoja_excel.freeze_panes = "A2"  # la cabecera se queda fija al bajar
         return ruta
 
+    # --- Informe semanal --------------------------------------------------------------
+
+    def _pintar_fila(self, hoja, fila, color, fuente=None):
+        """Rellena de color todas las celdas de una fila de la hoja (fila 1 = cabecera)."""
+        relleno, letra = {
+            "rojo": (self.RELLENO_ROJO, self.LETRA_ROJA),
+            "ambar": (self.RELLENO_AMBAR, self.LETRA_AMBAR),
+        }[color]
+        for celda in hoja[fila]:
+            celda.fill = relleno
+            celda.font = fuente or letra
+
+    def _formatear_hoja(self, hoja, columnas_fecha=()):
+        """Cabecera con fondo azul y letra blanca, fechas dd/mm/aaaa, anchos y cabecera fija."""
+        for celda in hoja[1]:
+            celda.fill = self.RELLENO_CABECERA
+            celda.font = self.LETRA_CABECERA
+        for numero in columnas_fecha:  # número de columna (1 = A)
+            for (celda,) in hoja.iter_rows(min_row=2, min_col=numero, max_col=numero):
+                celda.number_format = "DD/MM/YYYY"
+        self._ajustar_anchos(hoja)
+        hoja.freeze_panes = "A2"
+
+    @staticmethod
+    def _columna(cabeceras, nombre):
+        """Número de columna de Excel (1 = A) de 'nombre', según el orden del diccionario.
+
+        Mejor que escribir el número a mano: si cambia el orden de las columnas, sigue bien.
+        """
+        return list(cabeceras).index(nombre) + 1
+
+    @staticmethod
+    def _con_fechas(df):
+        """Copia del DataFrame con fecha_sesion como fecha de verdad (no texto).
+
+        Así Excel la reconoce como fecha: se puede ordenar y filtrar por fecha.
+        """
+        df = df.copy()
+        df["fecha_sesion"] = pd.to_datetime(df["fecha_sesion"]).dt.date
+        return df
+
+    def informe_semanal(self, sesiones, conflictos, ruta):
+        """Informe para la reunión semanal: hoja "Sesiones" y hoja "Conflictos".
+
+        sesiones:   DataFrame de consultas.sesiones_semana()
+        conflictos: DataFrame de consultas.conflictos() de esa misma semana
+        Colores: rojo si falta material o el espacio está ocupado dos veces;
+        ámbar si el material va al límite. En la hoja de sesiones, cada sesión
+        lleva el color de su conflicto más grave. Las canceladas, en gris y cursiva.
+        Devuelve la ruta final (Path).
+        """
+        ruta = self._ruta_xlsx(ruta)
+
+        # Color de cada sesión: si tiene algún conflicto rojo, rojo; si no, ámbar.
+        color_sesion = {}
+        for id_sesion, gravedad in zip(conflictos["id_sesion"], conflictos["gravedad"]):
+            color = self.COLOR_GRAVEDAD[gravedad]
+            if color_sesion.get(id_sesion) != "rojo":  # el rojo no se rebaja a ámbar
+                color_sesion[id_sesion] = color
+
+        hoja_sesiones = self._con_fechas(sesiones)[list(self.CABECERAS_SESIONES)]
+        hoja_conflictos = self._con_fechas(conflictos)[list(self.CABECERAS_CONFLICTOS)]
+
+        with pd.ExcelWriter(ruta, engine="openpyxl") as escritor:
+            # rename cambia los nombres de columna por los legibles solo para el Excel.
+            hoja_sesiones.rename(columns=self.CABECERAS_SESIONES).to_excel(
+                escritor, sheet_name="Sesiones", index=False)
+            hoja_conflictos.rename(columns=self.CABECERAS_CONFLICTOS).to_excel(
+                escritor, sheet_name="Conflictos", index=False)
+
+            # --- Hoja Sesiones ---
+            hoja = escritor.sheets["Sesiones"]
+            if hoja_sesiones.empty:
+                hoja["A2"] = "Sin sesiones esta semana"
+            # enumerate(..., start=2): la fila 1 de Excel es la cabecera, los datos empiezan en la 2.
+            for fila, (id_sesion, estado) in enumerate(
+                    zip(hoja_sesiones["id_sesion"], hoja_sesiones["estado"]), start=2):
+                if estado == "cancelada":
+                    for celda in hoja[fila]:
+                        celda.font = self.LETRA_CANCELADA
+                elif id_sesion in color_sesion:
+                    self._pintar_fila(hoja, fila, color_sesion[id_sesion])
+            self._formatear_hoja(hoja, columnas_fecha=[self._columna(self.CABECERAS_SESIONES, "fecha_sesion")])
+
+            # --- Hoja Conflictos ---
+            hoja = escritor.sheets["Conflictos"]
+            if hoja_conflictos.empty:
+                hoja["A2"] = "Sin conflictos esta semana"
+            col_falta = self._columna(self.CABECERAS_CONFLICTOS, "falta")
+            for fila, gravedad in enumerate(hoja_conflictos["gravedad"], start=2):
+                self._pintar_fila(hoja, fila, self.COLOR_GRAVEDAD[gravedad])
+                # El número que falta, además, en negrita: es lo que hay que resolver.
+                if gravedad == "falta":
+                    hoja.cell(row=fila, column=col_falta).font = Font(bold=True, color="9C0006")
+            self._formatear_hoja(hoja, columnas_fecha=[self._columna(self.CABECERAS_CONFLICTOS, "fecha_sesion")])
+
+        return ruta
+
 
 if __name__ == "__main__":
     # Prueba rápida. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.excel
     from contextlib import closing
 
-    from salidas.config import RAIZ, conectar
-    from salidas.consultas import material_mas_usado
+    from datetime import timedelta
 
+    from salidas.config import RAIZ, conectar
+    from salidas.consultas import conflictos, lunes_de, material_mas_usado, sesiones_semana
+
+    exportador = ExportadorExcel()
     with closing(conectar()) as con:
         datos = material_mas_usado(con, "2027-01-11", "2027-01-22", top=None)
+        lunes = lunes_de("2027-01-11")
+        sesiones = sesiones_semana(con, lunes)
+        choques = conflictos(con, lunes, lunes + timedelta(days=6))
 
-    destino = ExportadorExcel().exportar_consulta(
+    destino = exportador.exportar_consulta(
         datos, RAIZ / "exportaciones" / "material_mas_usado", hoja="Material más usado"
     )
     print(f"Exportado en {destino}")
+    destino = exportador.informe_semanal(
+        sesiones, choques, RAIZ / "exportaciones" / f"informe_semana_{lunes}"
+    )
+    print(f"Informe semanal en {destino}")
