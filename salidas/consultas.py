@@ -70,6 +70,65 @@ def demanda_por_categoria(con, fecha_ini, fecha_fin):
     )
 
 
+# Demanda pico por material: el mismo cálculo, agrupado por material en vez de por categoría.
+# Hace falta porque la categoría suma materiales distintos y esconde las faltas
+# (12-01-2027: faltan DSLR, pero "Cámaras" suma DSLR + vídeo y parece que sobra).
+# No se puede sacar la categoría sumando los picos de sus materiales: cada material
+# puede tener su pico en un momento distinto. Por eso son dos consultas.
+#
+# Filtro opcional por categoría: "? IS NULL OR nombre = ?". Si categoria es None,
+# la primera parte es verdadera y salen todas; si no, filtra. Por eso va dos veces.
+# falta = MAX(demanda - disponibles, 0): con dos argumentos, MAX de SQLite devuelve el mayor.
+SQL_DEMANDA_POR_MATERIAL = """
+WITH instantes AS (
+    SELECT DISTINCT fecha_sesion, hora_inicio_sesion AS hora
+    FROM sesion
+    WHERE estado <> 'cancelada'
+      AND fecha_sesion BETWEEN ? AND ?
+),
+demanda_instante AS (
+    SELECT i.fecha_sesion, i.hora, sm.id_material, SUM(sm.cantidad) AS unidades
+    FROM instantes i
+    JOIN sesion s
+      ON s.fecha_sesion = i.fecha_sesion
+     AND s.hora_inicio_sesion <= i.hora
+     AND i.hora < s.hora_fin_sesion
+     AND s.estado <> 'cancelada'
+    JOIN sesion_material sm ON sm.id_sesion = s.id_sesion
+    GROUP BY i.fecha_sesion, i.hora, sm.id_material
+),
+pico AS (
+    SELECT id_material, MAX(unidades) AS demanda
+    FROM demanda_instante
+    GROUP BY id_material
+)
+SELECT c.nombre_categoria                     AS categoria,
+       m.nombre_material                      AS material,
+       COALESCE(p.demanda, 0)                 AS demanda,
+       m.stock_total - m.en_reparacion        AS disponibles,
+       MAX(COALESCE(p.demanda, 0) - (m.stock_total - m.en_reparacion), 0) AS falta
+FROM material m
+JOIN categoria c ON c.id_categoria = m.id_categoria
+LEFT JOIN pico p ON p.id_material  = m.id_material
+WHERE (? IS NULL OR c.nombre_categoria = ?)
+ORDER BY m.id_categoria, m.id_material
+"""
+
+
+def demanda_por_material(con, fecha_ini, fecha_fin, categoria=None):
+    """Demanda pico frente a unidades disponibles, por material, entre dos fechas (incluidas).
+
+    categoria: nombre de una categoría para ver solo sus materiales, o None para todos.
+    Devuelve un DataFrame con: categoria, material, demanda, disponibles, falta.
+    Si la categoría no existe, el DataFrame sale vacío.
+    """
+    return pd.read_sql_query(
+        SQL_DEMANDA_POR_MATERIAL,
+        con,
+        params=(str(fecha_ini), str(fecha_fin), categoria, categoria),
+    )
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
@@ -80,3 +139,5 @@ if __name__ == "__main__":
     with closing(conectar()) as con:
         print("Demanda pico por categoría, semanas del 11 al 22 de enero de 2027:")
         print(demanda_por_categoria(con, "2027-01-11", "2027-01-22").to_string(index=False))
+        print("\nDemanda pico de la categoría Cámaras el 12-01-2027:")
+        print(demanda_por_material(con, "2027-01-12", "2027-01-12", "Cámaras").to_string(index=False))
