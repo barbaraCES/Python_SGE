@@ -129,6 +129,44 @@ def demanda_por_material(con, fecha_ini, fecha_fin, categoria=None):
     )
 
 
+# Sesiones por día de la semana (para el countplot).
+# Devuelve UNA FILA POR SESIÓN, no los totales: countplot cuenta las filas él mismo.
+# strftime('%w') da el día de la semana como texto: '0' = domingo ... '6' = sábado.
+# Solo funciona con fechas ISO AAAA-MM-DD (lo garantiza el CHECK del esquema).
+SQL_SESIONES_POR_DIA = """
+SELECT id_sesion,
+       fecha_sesion,
+       CAST(strftime('%w', fecha_sesion) AS INTEGER) AS num_dia,
+       estado
+FROM sesion
+WHERE estado <> 'cancelada'
+  AND fecha_sesion BETWEEN ? AND ?
+ORDER BY fecha_sesion, hora_inicio_sesion
+"""
+
+# Número de strftime('%w') -> nombre del día.
+NOMBRES_DIA = {1: "Lunes", 2: "Martes", 3: "Miércoles", 4: "Jueves",
+               5: "Viernes", 6: "Sábado", 0: "Domingo"}
+# Orden de la semana española (empieza en lunes), no el alfabético.
+ORDEN_DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+
+
+def sesiones_por_dia(con, fecha_ini, fecha_fin):
+    """Una fila por sesión no cancelada entre dos fechas (incluidas), con su día de la semana.
+
+    Devuelve un DataFrame con: id_sesion, fecha_sesion, num_dia, estado, dia.
+    'dia' es categórica y ordenada de lunes a domingo, para que los gráficos
+    respeten ese orden en vez del alfabético.
+    """
+    df = pd.read_sql_query(
+        SQL_SESIONES_POR_DIA, con, params=(str(fecha_ini), str(fecha_fin))
+    )
+    df["dia"] = pd.Categorical(
+        df["num_dia"].map(NOMBRES_DIA), categories=ORDEN_DIAS, ordered=True
+    )
+    return df
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
@@ -141,3 +179,5 @@ if __name__ == "__main__":
         print(demanda_por_categoria(con, "2027-01-11", "2027-01-22").to_string(index=False))
         print("\nDemanda pico de la categoría Cámaras el 12-01-2027:")
         print(demanda_por_material(con, "2027-01-12", "2027-01-12", "Cámaras").to_string(index=False))
+        print("\nSesiones por día de la semana, del 11 al 22 de enero de 2027:")
+        print(sesiones_por_dia(con, "2027-01-11", "2027-01-22")["dia"].value_counts(sort=False).to_string())
