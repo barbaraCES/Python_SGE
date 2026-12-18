@@ -11,6 +11,10 @@ RUTA_BD = RAIZ.parent / "local_sge" / "datos" / "stock_local.db"
 # Definitiva: cuando Bárbara suba la suya, comentar la línea de arriba y usar esta.
 # RUTA_BD = RAIZ / "base de datos" / "datos" / "stock.db"
 
+# --- Preferencias del usuario --------------------------------------------------
+# Último tipo de gráfico y paleta de colores. Es de cada usuario: está en .gitignore.
+RUTA_PREFERENCIAS = RAIZ / "salidas" / "preferencias.json"
+
 
 def conectar(ruta=RUTA_BD):
     """Abre la base con las claves foráneas activadas y devuelve la conexión.

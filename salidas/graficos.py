@@ -143,7 +143,7 @@ class GeneradorGraficos:
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax.legend(title="Estado")
 
-    def material_mas_usado(self, ax, df, titulo="Material más usado"):
+    def material_mas_usado(self, ax, df, titulo="Material más usado", paleta="Set2"):
         """Barras horizontales: unidades pedidas de cada material, de más a menos.
 
         df: el DataFrame de consultas.material_mas_usado()
@@ -161,7 +161,7 @@ class GeneradorGraficos:
             hue="categoria",               # color según la categoría del material
             order=df["material"],          # el orden de la consulta: el más usado arriba
             hue_order=df["categoria"].unique(),
-            palette="Set2",
+            palette=paleta,
             dodge=False,                   # cada material tiene una sola categoría: sin esto
                                            # seaborn podría estrechar y desplazar las barras
             errorbar=None,
@@ -180,12 +180,13 @@ class GeneradorGraficos:
         ax.legend(title="Categoría", loc="lower right")
 
     def unidades_por_sesion(self, ax, df, tipo="boxplot",
-                            titulo="Unidades pedidas por sesión y categoría"):
+                            titulo="Unidades pedidas por sesión y categoría", paleta="Set2"):
         """Distribución de las unidades que pide cada sesión, por categoría.
 
         df: el DataFrame de consultas.unidades_por_sesion()
             (una fila por sesión y categoría: id_sesion, fecha_sesion, categoria, unidades).
         tipo: 'boxplot', 'violinplot' o 'stripplot' (lo elige el usuario).
+        paleta: nombre de una paleta de Seaborn (lo elige el usuario).
         """
         if tipo not in self.TIPOS_DISTRIBUCION:
             raise ValueError(
@@ -205,7 +206,7 @@ class GeneradorGraficos:
             y="unidades",
             hue="categoria",
             legend=False,
-            palette="Set2",
+            palette=paleta,
             ax=ax,
             **self.OPCIONES_DISTRIBUCION[tipo],
         )
@@ -230,6 +231,7 @@ if __name__ == "__main__":
 
     from salidas.config import conectar
     from salidas.consultas import unidades_por_sesion
+    from salidas.preferencias import Preferencias
 
     # Se consulta una sola vez: al cambiar de tipo solo se vuelve a dibujar.
     with closing(conectar()) as con:
@@ -239,11 +241,14 @@ if __name__ == "__main__":
     ventana = tk.Tk()
     ventana.title("Prueba de gráficos - bloque C")
 
-    # Barra superior con el selector de tipo.
+    # Preferencias guardadas: la ventana arranca con el último tipo y la última paleta.
+    preferencias = Preferencias()
+
+    # Barra superior con los selectores de tipo y de colores.
     barra = ttk.Frame(ventana, padding=8)
     barra.pack(fill="x")
     ttk.Label(barra, text="Tipo de gráfico:").pack(side="left")
-    tipo_elegido = tk.StringVar(value="boxplot")
+    tipo_elegido = tk.StringVar(value=preferencias.obtener("tipo_grafico"))
     selector = ttk.Combobox(
         barra,
         textvariable=tipo_elegido,
@@ -252,6 +257,17 @@ if __name__ == "__main__":
         width=12,
     )
     selector.pack(side="left", padx=6)
+
+    ttk.Label(barra, text="Colores:").pack(side="left", padx=(12, 0))
+    paleta_elegida = tk.StringVar(value=preferencias.obtener("paleta"))
+    selector_paleta = ttk.Combobox(
+        barra,
+        textvariable=paleta_elegida,
+        values=list(Preferencias.VALIDOS["paleta"]),
+        state="readonly",
+        width=12,
+    )
+    selector_paleta.pack(side="left", padx=6)
 
     # Figure de matplotlib, no plt.figure(): pyplot guarda las figuras en un estado
     # global y puede abrir sus propias ventanas. Aquí la ventana es la de Tkinter.
@@ -263,14 +279,27 @@ if __name__ == "__main__":
     lienzo.get_tk_widget().pack(fill="both", expand=True)
 
     def redibujar(evento=None):
-        """Borra el ax, dibuja el tipo elegido y refresca el lienzo (misma ventana)."""
+        """Borra el ax, dibuja con el tipo y los colores elegidos y refresca el lienzo."""
         ax.clear()
-        generador.unidades_por_sesion(ax, datos, tipo=tipo_elegido.get())
+        generador.unidades_por_sesion(
+            ax, datos, tipo=tipo_elegido.get(), paleta=paleta_elegida.get()
+        )
         figura.tight_layout()
         lienzo.draw()
 
+    def al_cambiar(evento=None):
+        """El usuario ha cambiado un selector: guarda la preferencia y redibuja."""
+        preferencias.cambiar("tipo_grafico", tipo_elegido.get())
+        preferencias.cambiar("paleta", paleta_elegida.get())
+        try:
+            preferencias.guardar()
+        except OSError as error:  # si no se puede guardar, el gráfico sigue funcionando
+            messagebox.showwarning("Preferencias", f"No se pudieron guardar:\n{error}", parent=ventana)
+        redibujar()
+
     # <<ComboboxSelected>> salta cuando el usuario elige un valor de la lista.
-    selector.bind("<<ComboboxSelected>>", redibujar)
+    selector.bind("<<ComboboxSelected>>", al_cambiar)
+    selector_paleta.bind("<<ComboboxSelected>>", al_cambiar)
 
     def guardar():
         """Pregunta dónde guardar y guarda el gráfico que se ve ahora."""
