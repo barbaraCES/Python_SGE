@@ -7,7 +7,63 @@ probar desde un script sobre una copia de la base.
 Cada curso tiene su tabla: historico_2026_27, historico_2027_28...
 """
 import re
-from datetime import date
+from datetime import date, datetime
+
+# Tabla histórica DESNORMALIZADA: una fila por sesión y material, con los NOMBRES
+# (no los ids). Así se sigue entendiendo aunque luego se borre un material, una
+# plantilla o un espacio. {tabla} se rellena con un nombre ya validado por nombre_tabla().
+SQL_CREAR_HISTORICO = """
+CREATE TABLE "{tabla}" (
+    id_historico       INTEGER PRIMARY KEY,
+    id_sesion          INTEGER NOT NULL,
+    fecha_sesion       DATE NOT NULL,
+    hora_inicio_sesion TIME NOT NULL,
+    hora_fin_sesion    TIME NOT NULL,
+    profesor           VARCHAR(45) NOT NULL,
+    estado             VARCHAR(45) NOT NULL,
+    titulacion         VARCHAR(100) NOT NULL,
+    modulo             VARCHAR(100) NOT NULL,
+    codigo             VARCHAR(10) NOT NULL,
+    practica           VARCHAR(45),
+    espacio            VARCHAR(45) NOT NULL,
+    categoria          VARCHAR(45),
+    material           VARCHAR(45),
+    cantidad           INTEGER,
+    archivado_el       TEXT NOT NULL
+)
+"""
+
+# LEFT JOIN con el material: una sesión sin material también se archiva (con material NULL).
+# Se copian TODAS las sesiones, canceladas incluidas, con su estado.
+SQL_COPIAR_SESIONES = """
+INSERT INTO "{tabla}" (
+    id_sesion, fecha_sesion, hora_inicio_sesion, hora_fin_sesion, profesor, estado,
+    titulacion, modulo, codigo, practica, espacio, categoria, material, cantidad,
+    archivado_el
+)
+SELECT s.id_sesion, s.fecha_sesion, s.hora_inicio_sesion, s.hora_fin_sesion,
+       s.profesor, s.estado,
+       t.nombre_titulacion, mo.nombre_modulo, p.codigo_plantilla_P, p.nombre_plantilla_P,
+       e.nombre_espacio,
+       c.nombre_categoria, m.nombre_material, sm.cantidad,
+       ?
+FROM sesion s
+JOIN espacio e            ON e.id_espacio     = s.id_espacio
+JOIN plantilla_practica p ON p.id_plantilla_P = s.id_plantilla_P
+JOIN modulo mo            ON mo.id_modulo     = p.id_modulo
+JOIN titulacion t         ON t.id_titulacion  = mo.id_titulacion
+LEFT JOIN sesion_material sm ON sm.id_sesion   = s.id_sesion
+LEFT JOIN material m         ON m.id_material  = sm.id_material
+LEFT JOIN categoria c        ON c.id_categoria = m.id_categoria
+ORDER BY s.fecha_sesion, s.hora_inicio_sesion, s.id_sesion, c.id_categoria, m.id_material
+"""
+
+# Filas que debería tener el histórico: una por sesión y material, o una sola si no tiene.
+SQL_FILAS_ESPERADAS = """
+SELECT COUNT(*)
+FROM sesion s
+LEFT JOIN sesion_material sm ON sm.id_sesion = s.id_sesion
+"""
 
 
 class CierreCurso:
@@ -84,3 +140,72 @@ class CierreCurso:
         """True si el curso ya tiene tabla histórica."""
         self.nombre_tabla(curso)  # valida el formato (ValueError si no vale)
         return curso in self.listar_historicos()
+
+    # --- Cerrar un curso -----------------------------------------------------------------
+
+    def _contar(self, sql):
+        return self.con.execute(sql).fetchone()[0]
+
+    def cerrar(self, curso):
+        """Archiva todas las sesiones en historico_<curso> y vacía la tabla sesion.
+
+        IRREVERSIBLE: la interfaz debe pedir confirmación antes de llamar a este método.
+        Todo va en UNA transacción: o se hace entero, o no se hace nada.
+        Devuelve {"tabla": ..., "sesiones": n, "filas": n}.
+        Lanza ValueError si el curso no es válido, ya está cerrado o no hay sesiones,
+        y RuntimeError si la conexión no está preparada o la copia no cuadra.
+        """
+        tabla = self.nombre_tabla(curso)
+
+        # --- Comprobaciones ANTES de empezar: si algo falla aquí, no se ha tocado nada ---
+        if self.existe_historico(curso):
+            raise ValueError(f"El curso {curso} ya está cerrado: existe la tabla {tabla}")
+        # Sin claves foráneas, DELETE FROM sesion dejaría huérfanas las filas de
+        # sesion_material (el CASCADE no actuaría). Y este PRAGMA no se puede cambiar
+        # dentro de una transacción, así que se mira antes.
+        if self._contar("PRAGMA foreign_keys") != 1:
+            raise RuntimeError("La conexión no tiene activadas las claves foráneas "
+                               "(usa salidas.config.conectar)")
+        # Cambiar isolation_level con una transacción abierta la confirma (COMMIT) sin
+        # avisar: se mezclarían cambios ajenos con el cierre.
+        if self.con.in_transaction:
+            raise RuntimeError("La conexión tiene una transacción a medias: confírmala o "
+                               "deshazla antes de cerrar el curso")
+        sesiones = self._contar("SELECT COUNT(*) FROM sesion")
+        if sesiones == 0:
+            raise ValueError("No hay sesiones que archivar")
+
+        archivado_el = datetime.now().isoformat(sep=" ", timespec="seconds")
+
+        # sqlite3 abre las transacciones solo antes de INSERT/UPDATE/DELETE, NO antes de
+        # un CREATE TABLE. Con isolation_level = None no abre ninguna por su cuenta y
+        # las controlamos nosotros con BEGIN / COMMIT / ROLLBACK.
+        anterior = self.con.isolation_level
+        self.con.isolation_level = None
+        try:
+            self.con.execute("BEGIN")
+            filas_esperadas = self._contar(SQL_FILAS_ESPERADAS)
+
+            # 1. Crear la tabla. Sin "IF NOT EXISTS": si ya existiera, error y ROLLBACK.
+            self.con.execute(SQL_CREAR_HISTORICO.format(tabla=tabla))
+            # 2. Copiar. La fecha de archivado sí es un valor: va con "?".
+            self.con.execute(SQL_COPIAR_SESIONES.format(tabla=tabla), (archivado_el,))
+            # 3. Comprobar la copia ANTES de borrar nada.
+            copiadas = self._contar(f'SELECT COUNT(*) FROM "{tabla}"')
+            if copiadas != filas_esperadas:
+                raise RuntimeError(f"La copia no cuadra: {copiadas} filas de {filas_esperadas}")
+            # 4. Vaciar. sesion_material se vacía sola por ON DELETE CASCADE.
+            self.con.execute("DELETE FROM sesion")
+            if self._contar("SELECT COUNT(*) FROM sesion_material") != 0:
+                raise RuntimeError("sesion_material no se ha vaciado (¿falta el CASCADE?)")
+
+            self.con.execute("COMMIT")
+        except Exception:
+            # En SQLite el CREATE TABLE también se deshace con el ROLLBACK.
+            if self.con.in_transaction:
+                self.con.execute("ROLLBACK")
+            raise  # se vuelve a lanzar el error para que la interfaz avise
+        finally:
+            self.con.isolation_level = anterior  # la conexión vuelve a como estaba
+
+        return {"tabla": tabla, "sesiones": sesiones, "filas": copiadas}
