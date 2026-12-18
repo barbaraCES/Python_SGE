@@ -260,7 +260,11 @@ def unidades_por_sesion(con, fecha_ini, fecha_fin):
 # fecha, horario, espacio, profesor, titulación, módulo, práctica y estado.
 # Incluye las canceladas: el informe las muestra con su estado para que se vea que
 # se cancelaron. Quien no las quiera, las filtra con df[df.estado != "cancelada"].
-SQL_SESIONES_SEMANA = """
+#
+# El SELECT con sus JOIN se escribe una vez (_SELECT_SESION) y lo usan dos consultas:
+# la de la semana y la de la ficha. Unir dos textos FIJOS del programa no es inyección:
+# los valores del usuario siguen yendo con "?".
+_SELECT_SESION = """
 SELECT s.id_sesion,
        s.fecha_sesion,
        s.hora_inicio_sesion,
@@ -277,8 +281,35 @@ JOIN espacio e             ON e.id_espacio     = s.id_espacio
 JOIN plantilla_practica p  ON p.id_plantilla_P = s.id_plantilla_P
 JOIN modulo mo             ON mo.id_modulo     = p.id_modulo
 JOIN titulacion t          ON t.id_titulacion  = mo.id_titulacion
+"""
+
+SQL_SESIONES_SEMANA = _SELECT_SESION + """
 WHERE s.fecha_sesion BETWEEN ? AND ?
 ORDER BY s.fecha_sesion, s.hora_inicio_sesion, e.nombre_espacio, s.id_sesion
+"""
+
+SQL_FICHA_CABECERA = _SELECT_SESION + """
+WHERE s.id_sesion = ?
+"""
+
+# Material de una sesión para la ficha, ordenado por categoría para poder agruparlo.
+# La cantidad sale de sesion_material (lo que pide ESTA sesión). La nota está en
+# plantilla_material: LEFT JOIN porque una sesión puede llevar material que no está
+# en su plantilla, y entonces no tiene nota (NULL) pero tiene que salir igual.
+SQL_FICHA_MATERIAL = """
+SELECT c.nombre_categoria AS categoria,
+       m.nombre_material  AS material,
+       sm.cantidad,
+       pm.nota
+FROM sesion_material sm
+JOIN sesion s    ON s.id_sesion    = sm.id_sesion
+JOIN material m  ON m.id_material  = sm.id_material
+JOIN categoria c ON c.id_categoria = m.id_categoria
+LEFT JOIN plantilla_material pm
+       ON pm.id_plantilla_P = s.id_plantilla_P
+      AND pm.id_material    = sm.id_material
+WHERE sm.id_sesion = ?
+ORDER BY c.id_categoria, m.id_material
 """
 
 
@@ -306,6 +337,23 @@ def sesiones_semana(con, fecha_lunes):
     return pd.read_sql_query(
         SQL_SESIONES_SEMANA, con, params=(lunes.isoformat(), domingo.isoformat())
     )
+
+
+def ficha_sesion(con, id_sesion):
+    """Datos para la ficha PDF de una sesión. Devuelve (cabecera, material).
+
+    cabecera: diccionario con id_sesion, fecha_sesion, hora_inicio_sesion,
+              hora_fin_sesion, espacio, profesor, titulacion, modulo, codigo,
+              practica y estado.
+    material: DataFrame con categoria, material, cantidad y nota, ordenado por categoría.
+    Lanza ValueError si la sesión no existe.
+    """
+    cabecera = pd.read_sql_query(SQL_FICHA_CABECERA, con, params=(int(id_sesion),))
+    if cabecera.empty:
+        raise ValueError(f"No existe la sesión {id_sesion}")
+    material = pd.read_sql_query(SQL_FICHA_MATERIAL, con, params=(int(id_sesion),))
+    # iloc[0]: la única fila; to_dict() la convierte en {columna: valor}.
+    return cabecera.iloc[0].to_dict(), material
 
 
 # Conflictos (equivale a disponibilidad.conflictos del contrato). Dos consultas:
