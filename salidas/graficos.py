@@ -105,6 +105,42 @@ class GeneradorGraficos:
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax.legend(title="Estado")
 
+    def material_mas_usado(self, ax, df, titulo="Material más usado"):
+        """Barras horizontales: unidades pedidas de cada material, de más a menos.
+
+        df: el DataFrame de consultas.material_mas_usado()
+            (columnas material, categoria, unidades, sesiones), ya ordenado.
+        Horizontal porque los nombres de material son largos y así se leen enteros.
+        """
+        if df.empty:
+            self._sin_datos(ax, titulo)
+            return
+
+        sb.barplot(
+            data=df,
+            x="unidades",
+            y="material",                  # con y categórica, las barras salen horizontales
+            hue="categoria",               # color según la categoría del material
+            order=df["material"],          # el orden de la consulta: el más usado arriba
+            hue_order=df["categoria"].unique(),
+            palette="Set2",
+            dodge=False,                   # cada material tiene una sola categoría: sin esto
+                                           # seaborn podría estrechar y desplazar las barras
+            errorbar=None,
+            ax=ax,
+        )
+
+        # Unidades al final de cada barra (padding = separación en puntos).
+        for barras in ax.containers:
+            ax.bar_label(barras, padding=3, fontsize=8)
+        ax.margins(x=0.1)  # un poco de hueco a la derecha para que quepan los números
+
+        ax.set_title(titulo)
+        ax.set_xlabel("Unidades pedidas")
+        ax.set_ylabel(None)  # los nombres de material ya se explican solos
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))  # unidades: sin 2.5, 7.5...
+        ax.legend(title="Categoría", loc="lower right")
+
 
 if __name__ == "__main__":
     # Ventana de prueba. Ejecutar desde la raíz del proyecto:
