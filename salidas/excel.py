@@ -1,8 +1,9 @@
-"""Exportación a Excel del bloque C (pandas + openpyxl).
+"""Exportación e importación de Excel del bloque C (pandas + openpyxl).
 
-ExportadorExcel no sabe nada de Tkinter ni de la base: recibe DataFrames ya consultados
-y una ruta. La interfaz (bloque B) solo tiene que pedir la ruta con un diálogo.
+ExportadorExcel e ImportadorExcel no saben nada de Tkinter ni de la base: trabajan con
+DataFrames y rutas. La interfaz (bloque B) solo tiene que pedir la ruta con un diálogo.
 """
+import numbers
 from pathlib import Path
 
 import pandas as pd
@@ -188,6 +189,158 @@ class ExportadorExcel:
             self._formatear_hoja(hoja, columnas_fecha=[self._columna(self.CABECERAS_CONFLICTOS, "fecha_sesion")])
 
         return ruta
+
+
+class ImportadorExcel:
+    """Lee el inventario desde un Excel y avisa de las filas que no cuadran.
+
+    Solo lee y valida: no toca la base. Guardar las filas buenas es otro paso.
+    Es una clase aparte de ExportadorExcel porque hace lo contrario (leer, no escribir).
+    """
+
+    # Cabeceras aceptadas (en minúsculas y sin espacios a los lados) -> nombre interno.
+    # Se aceptan con y sin tilde porque así es como la gente las escribe.
+    ALIAS_COLUMNAS = {
+        "nombre": "nombre_material", "material": "nombre_material",
+        "categoria": "categoria", "categoría": "categoria",
+        "stock": "stock_total",
+        "en reparacion": "en_reparacion", "en reparación": "en_reparacion",
+        "consumible": "es_consumible",
+    }
+    # Columnas obligatorias: nombre interno -> cómo se llama en el Excel (para el aviso).
+    OBLIGATORIAS = {"nombre_material": "Nombre", "categoria": "Categoría", "stock_total": "Stock"}
+    LARGO_MAXIMO_NOMBRE = 45  # VARCHAR(45) en la tabla material
+    SI = {"sí", "si", "s", "1", "x", "true"}
+    NO = {"no", "n", "0", "", "false"}
+
+    @staticmethod
+    def _a_entero(valor):
+        """Convierte una celda a entero o lanza ValueError.
+
+        Excel guarda los números como decimales (5 llega como 5.0): se aceptan si no
+        tienen parte decimal. Un texto "5" también vale; "cinco" o 2.5, no.
+        """
+        if isinstance(valor, bool):  # True es un int en Python: no se acepta como número
+            raise ValueError
+        if isinstance(valor, numbers.Integral):
+            return int(valor)
+        if isinstance(valor, float) and valor.is_integer():
+            return int(valor)
+        if isinstance(valor, str):
+            return int(valor.strip())  # int("2.5") o int("cinco") lanzan ValueError
+        raise ValueError
+
+    def _a_consumible(self, valor):
+        """'sí' / 'no' / 1 / 0 / vacía -> 1 o 0. Lanza ValueError si no se entiende."""
+        if pd.isna(valor):
+            return 0
+        texto = str(valor).strip().lower()
+        if texto.endswith(".0"):  # 1.0 de Excel -> "1"
+            texto = texto[:-2]
+        if texto in self.SI:
+            return 1
+        if texto in self.NO:
+            return 0
+        raise ValueError
+
+    def leer_inventario(self, ruta, categorias_validas, hoja=0):
+        """Lee la hoja de inventario y separa las filas buenas de las erróneas.
+
+        ruta: el .xlsx. Columnas obligatorias: Nombre, Categoría, Stock.
+              Opcionales: En reparación (0 si falta), Consumible (sí/no, 'no' si falta).
+        categorias_validas: nombres de las categorías que existen en la base.
+        hoja: nombre o número de la hoja (0 = la primera).
+
+        Devuelve (validas, errores):
+          validas: DataFrame con nombre_material, categoria, stock_total, en_reparacion,
+                   es_consumible y fila (el número de fila en Excel, para avisar).
+          errores: lista de textos "Fila N: ..." con TODO lo que falla en cada fila.
+        Lanza ValueError si falta una columna obligatoria (el archivo entero está mal).
+        """
+        # dtype=object: cada celda llega tal cual. Si no, pandas convierte una columna
+        # de enteros con un hueco a decimales y no se distinguiría 5 de 5.5.
+        df = pd.read_excel(ruta, sheet_name=hoja, dtype=object)
+        df = df.rename(columns=lambda c: self.ALIAS_COLUMNAS.get(str(c).strip().lower(), c))
+
+        faltan = [visible for interno, visible in self.OBLIGATORIAS.items()
+                  if interno not in df.columns]
+        if faltan:
+            raise ValueError(f"Faltan columnas obligatorias en el Excel: {', '.join(faltan)}")
+
+        # Categorías sin distinguir mayúsculas: "cámaras" -> "Cámaras" (el nombre de la base).
+        categorias = {c.lower(): c for c in categorias_validas}
+
+        validas, errores = [], []
+        primera_fila = {}  # nombre en minúsculas -> fila donde apareció, para los repetidos
+
+        # enumerate(start=2): la fila 1 del Excel es la cabecera.
+        for fila, registro in enumerate(df.to_dict("records"), start=2):
+            if all(pd.isna(v) for v in registro.values()):
+                continue  # fila totalmente vacía: se salta sin avisar
+
+            fallos = []
+
+            nombre = registro.get("nombre_material")
+            nombre = "" if pd.isna(nombre) else str(nombre).strip()
+            if not nombre:
+                fallos.append("falta el nombre")
+            elif len(nombre) > self.LARGO_MAXIMO_NOMBRE:
+                fallos.append(f"el nombre tiene más de {self.LARGO_MAXIMO_NOMBRE} caracteres")
+            elif nombre.lower() in primera_fila:
+                fallos.append(f"'{nombre}' está repetido (ya aparece en la fila {primera_fila[nombre.lower()]})")
+            else:
+                primera_fila[nombre.lower()] = fila
+
+            categoria = registro.get("categoria")
+            categoria = "" if pd.isna(categoria) else str(categoria).strip()
+            if not categoria:
+                fallos.append("falta la categoría")
+            elif categoria.lower() not in categorias:
+                fallos.append(f"la categoría '{categoria}' no existe")
+            else:
+                categoria = categorias[categoria.lower()]
+
+            stock = registro.get("stock_total")
+            if pd.isna(stock):
+                fallos.append("falta el stock")
+                stock = None
+            else:
+                try:
+                    stock = self._a_entero(stock)
+                    if stock < 0:
+                        fallos.append(f"el stock no puede ser negativo ({stock})")
+                except ValueError:
+                    fallos.append(f"el stock '{stock}' no es un número entero")
+                    stock = None
+
+            reparacion = registro.get("en_reparacion", 0)
+            try:
+                reparacion = 0 if pd.isna(reparacion) else self._a_entero(reparacion)
+                if reparacion < 0:
+                    fallos.append("las unidades en reparación no pueden ser negativas")
+                # Solo se compara con un stock correcto: si el stock ya está mal, ese es el aviso.
+                elif isinstance(stock, int) and stock >= 0 and reparacion > stock:
+                    fallos.append(f"hay más en reparación ({reparacion}) que stock ({stock})")
+            except ValueError:
+                fallos.append(f"'en reparación' no es un número entero ({reparacion})")
+
+            try:
+                consumible = self._a_consumible(registro.get("es_consumible"))
+            except ValueError:
+                fallos.append(f"'consumible' debe ser sí o no ({registro.get('es_consumible')})")
+
+            if fallos:
+                errores.append(f"Fila {fila}: " + "; ".join(fallos))
+            else:
+                validas.append({
+                    "nombre_material": nombre, "categoria": categoria,
+                    "stock_total": stock, "en_reparacion": reparacion,
+                    "es_consumible": consumible, "fila": fila,
+                })
+
+        columnas = ["nombre_material", "categoria", "stock_total", "en_reparacion",
+                    "es_consumible", "fila"]
+        return pd.DataFrame(validas, columns=columnas), errores
 
 
 if __name__ == "__main__":
