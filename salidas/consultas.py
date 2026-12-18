@@ -449,6 +449,63 @@ def conflictos(con, fecha_ini, fecha_fin):
     )
 
 
+# ---------------------------------------------------------------------------------------
+# Importación de inventario.
+# PROVISIONAL: escribir en material es tarea de MaterialRepo (bloque A). Cuando exista,
+# guardar_inventario se sustituye por sus métodos crear() / actualizar().
+# ---------------------------------------------------------------------------------------
+
+def nombres_categorias(con):
+    """Lista con los nombres de las categorías de la base (para validar el Excel)."""
+    filas = con.execute(
+        "SELECT nombre_categoria FROM categoria ORDER BY id_categoria"
+    ).fetchall()
+    return [nombre for (nombre,) in filas]
+
+
+def guardar_inventario(con, validas):
+    """Guarda las filas válidas de ImportadorExcel.leer_inventario() en la tabla material.
+
+    - Si el material ya existe (mismo nombre, sin distinguir mayúsculas), se actualizan
+      su stock, unidades en reparación, consumible y categoría. El nombre no se toca.
+    - Si no existe, se crea.
+    Todo en UNA transacción: si falla una sola fila, no se guarda ninguna.
+    Devuelve {"creados": n, "actualizados": n}.
+    """
+    # Nombre de categoría -> id, una sola consulta en vez de una por fila.
+    id_categoria = dict(con.execute("SELECT nombre_categoria, id_categoria FROM categoria"))
+
+    creados = actualizados = 0
+    # "with con": si el bloque termina bien hace COMMIT; si salta una excepción hace
+    # ROLLBACK y la vuelve a lanzar. sqlite3 abre la transacción solo antes del primer
+    # INSERT/UPDATE. (Para el cierre de curso no vale: ahí hay CREATE TABLE.)
+    with con:
+        for fila in validas.itertuples(index=False):
+            # COLLATE NOCASE: "trípode de vídeo" encuentra "Trípode de vídeo".
+            # Ojo: solo ignora mayúsculas en letras sin tilde (A-Z), no en Á/á.
+            existente = con.execute(
+                "SELECT id_material FROM material WHERE nombre_material = ? COLLATE NOCASE",
+                (fila.nombre_material,),
+            ).fetchone()
+            datos = (int(fila.stock_total), int(fila.en_reparacion), int(fila.es_consumible),
+                     id_categoria[fila.categoria])
+            if existente:
+                con.execute(
+                    "UPDATE material SET stock_total = ?, en_reparacion = ?, "
+                    "es_consumible = ?, id_categoria = ? WHERE id_material = ?",
+                    datos + (existente[0],),
+                )
+                actualizados += 1
+            else:
+                con.execute(
+                    "INSERT INTO material (stock_total, en_reparacion, es_consumible, "
+                    "id_categoria, nombre_material) VALUES (?, ?, ?, ?, ?)",
+                    datos + (fila.nombre_material,),
+                )
+                creados += 1
+    return {"creados": creados, "actualizados": actualizados}
+
+
 if __name__ == "__main__":
     # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.consultas
