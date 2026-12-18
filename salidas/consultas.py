@@ -7,6 +7,8 @@ los suyos, baste con cambiar el import.
 Todas reciben una conexión abierta (salidas.config.conectar) y las fechas en ISO
 'AAAA-MM-DD'. Los valores van siempre con "?", nunca pegados al texto del SQL.
 """
+from datetime import date, timedelta
+
 import pandas as pd
 
 # Demanda pico por categoría.
@@ -250,6 +252,59 @@ def unidades_por_sesion(con, fecha_ini, fecha_fin):
     """
     return pd.read_sql_query(
         SQL_UNIDADES_POR_SESION, con, params=(str(fecha_ini), str(fecha_fin))
+    )
+
+
+# Sesiones de una semana (equivale a sesion_repo.semana del contrato).
+# Una fila por sesión con todo lo que sale en la hoja de la reunión y en la ficha:
+# fecha, horario, espacio, profesor, titulación, módulo, práctica y estado.
+# Incluye las canceladas: el informe las muestra con su estado para que se vea que
+# se cancelaron. Quien no las quiera, las filtra con df[df.estado != "cancelada"].
+SQL_SESIONES_SEMANA = """
+SELECT s.id_sesion,
+       s.fecha_sesion,
+       s.hora_inicio_sesion,
+       s.hora_fin_sesion,
+       e.nombre_espacio       AS espacio,
+       s.profesor,
+       t.nombre_titulacion    AS titulacion,
+       mo.nombre_modulo       AS modulo,
+       p.codigo_plantilla_P   AS codigo,
+       p.nombre_plantilla_P   AS practica,
+       s.estado
+FROM sesion s
+JOIN espacio e             ON e.id_espacio     = s.id_espacio
+JOIN plantilla_practica p  ON p.id_plantilla_P = s.id_plantilla_P
+JOIN modulo mo             ON mo.id_modulo     = p.id_modulo
+JOIN titulacion t          ON t.id_titulacion  = mo.id_titulacion
+WHERE s.fecha_sesion BETWEEN ? AND ?
+ORDER BY s.fecha_sesion, s.hora_inicio_sesion, e.nombre_espacio, s.id_sesion
+"""
+
+
+def lunes_de(fecha):
+    """Lunes de la semana de una fecha (date o texto ISO 'AAAA-MM-DD').
+
+    weekday() da 0 el lunes ... 6 el domingo, así que restando esos días se llega al lunes.
+    date.fromisoformat lanza ValueError si el texto no es una fecha ISO válida.
+    """
+    if isinstance(fecha, str):
+        fecha = date.fromisoformat(fecha)
+    return fecha - timedelta(days=fecha.weekday())
+
+
+def sesiones_semana(con, fecha_lunes):
+    """Sesiones de la semana (lunes a domingo) que contiene fecha_lunes.
+
+    Si fecha_lunes no es lunes, se usa el lunes de su semana (así no falla si la
+    interfaz pasa, por ejemplo, el día de hoy).
+    Devuelve un DataFrame con: id_sesion, fecha_sesion, hora_inicio_sesion,
+    hora_fin_sesion, espacio, profesor, titulacion, modulo, codigo, practica, estado.
+    """
+    lunes = lunes_de(fecha_lunes)
+    domingo = lunes + timedelta(days=6)  # hasta el domingo: no se pierde nada del finde
+    return pd.read_sql_query(
+        SQL_SESIONES_SEMANA, con, params=(lunes.isoformat(), domingo.isoformat())
     )
 
 
