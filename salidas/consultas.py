@@ -1,0 +1,82 @@
+"""Consultas que alimentan las salidas del bloque C. Cada una devuelve un DataFrame.
+
+Versión provisional de los métodos que expondrá el bloque A (estadisticas.*).
+Llevan los mismos nombres que el contrato del reparto para que, cuando A entregue
+los suyos, baste con cambiar el import.
+
+Todas reciben una conexión abierta (salidas.config.conectar) y las fechas en ISO
+'AAAA-MM-DD'. Los valores van siempre con "?", nunca pegados al texto del SQL.
+"""
+import pandas as pd
+
+# Demanda pico por categoría.
+# La demanda pico es el máximo de unidades pedidas A LA VEZ, no la suma de la semana:
+# la misma cámara se usa el lunes y el martes, así que sumar no sirve para compararlo
+# con el stock.
+# El máximo de sesiones a la vez siempre se da en el instante en que empieza alguna
+# sesión, así que basta con mirar esos instantes:
+#   1. instantes: cada (fecha, hora de inicio) de una sesión no cancelada del rango.
+#   2. demanda_instante: en cada instante, las sesiones que están en marcha
+#      (empezaron antes o justo entonces y aún no han acabado) y lo que piden por categoría.
+#   3. pico: el máximo de esos valores por categoría.
+#   4. disp: unidades disponibles por categoría (stock menos las que están en reparación).
+SQL_DEMANDA_POR_CATEGORIA = """
+WITH instantes AS (
+    SELECT DISTINCT fecha_sesion, hora_inicio_sesion AS hora
+    FROM sesion
+    WHERE estado <> 'cancelada'
+      AND fecha_sesion BETWEEN ? AND ?
+),
+demanda_instante AS (
+    SELECT i.fecha_sesion, i.hora, m.id_categoria, SUM(sm.cantidad) AS unidades
+    FROM instantes i
+    JOIN sesion s
+      ON s.fecha_sesion = i.fecha_sesion
+     AND s.hora_inicio_sesion <= i.hora
+     AND i.hora < s.hora_fin_sesion
+     AND s.estado <> 'cancelada'
+    JOIN sesion_material sm ON sm.id_sesion = s.id_sesion
+    JOIN material m         ON m.id_material = sm.id_material
+    GROUP BY i.fecha_sesion, i.hora, m.id_categoria
+),
+pico AS (
+    SELECT id_categoria, MAX(unidades) AS demanda
+    FROM demanda_instante
+    GROUP BY id_categoria
+),
+disp AS (
+    SELECT id_categoria, SUM(stock_total - en_reparacion) AS disponibles
+    FROM material
+    GROUP BY id_categoria
+)
+SELECT c.nombre_categoria        AS categoria,
+       COALESCE(p.demanda, 0)     AS demanda,
+       COALESCE(d.disponibles, 0) AS disponibles
+FROM categoria c
+LEFT JOIN pico p ON p.id_categoria = c.id_categoria
+LEFT JOIN disp d ON d.id_categoria = c.id_categoria
+ORDER BY c.id_categoria  -- por nombre, SQLite pondría 'Ópticas' tras 'Soportes' (Ó > z)
+"""
+
+
+def demanda_por_categoria(con, fecha_ini, fecha_fin):
+    """Demanda pico frente a unidades disponibles, por categoría, entre dos fechas (incluidas).
+
+    Devuelve un DataFrame con las columnas: categoria, demanda, disponibles.
+    Las categorías sin sesiones en el rango salen con demanda 0.
+    """
+    return pd.read_sql_query(
+        SQL_DEMANDA_POR_CATEGORIA, con, params=(str(fecha_ini), str(fecha_fin))
+    )
+
+
+if __name__ == "__main__":
+    # Prueba rápida con la base configurada. Ejecutar desde la raíz del proyecto:
+    #   python -m salidas.consultas
+    from contextlib import closing
+
+    from salidas.config import conectar
+
+    with closing(conectar()) as con:
+        print("Demanda pico por categoría, semanas del 11 al 22 de enero de 2027:")
+        print(demanda_por_categoria(con, "2027-01-11", "2027-01-22").to_string(index=False))
