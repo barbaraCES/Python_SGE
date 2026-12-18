@@ -209,3 +209,31 @@ class CierreCurso:
             self.con.isolation_level = anterior  # la conexión vuelve a como estaba
 
         return {"tabla": tabla, "sesiones": sesiones, "filas": copiadas}
+
+    # --- Borrar un histórico antiguo -----------------------------------------------------
+
+    def borrar_historico(self, curso, hoy=None):
+        """Borra la tabla historico_<curso> (DROP TABLE). IRREVERSIBLE: pedir confirmación.
+
+        No deja borrar el histórico del curso actual: el reparto habla de borrar los
+        ANTIGUOS, y el del curso en marcha suele ser el que se acaba de cerrar.
+        hoy: fecha para calcular el curso actual (por defecto, hoy; sirve para probar).
+        Devuelve el número de filas que tenía la tabla borrada.
+        """
+        tabla = self.nombre_tabla(curso)  # valida el formato: el nombre va en el SQL
+        if not self.existe_historico(curso):
+            raise ValueError(f"No existe el histórico del curso {curso}")
+        if curso == self.curso_actual(hoy):
+            raise ValueError(f"No se puede borrar el histórico del curso actual ({curso})")
+        # Con una transacción a medias, el DROP quedaría dentro de ella y no se
+        # confirmaría hasta el commit de otra cosa (o se perdería con su rollback).
+        if self.con.in_transaction:
+            raise RuntimeError("La conexión tiene una transacción a medias: confírmala o "
+                               "deshazla antes de borrar el histórico")
+
+        filas = self._contar(f'SELECT COUNT(*) FROM "{tabla}"')
+        # DROP TABLE es una sola instrucción y en SQLite cada instrucción es atómica:
+        # o se borra la tabla entera o no se borra nada. sqlite3 no abre transacción
+        # antes de un DROP, así que se confirma en el momento (no hace falta commit).
+        self.con.execute(f'DROP TABLE "{tabla}"')
+        return filas
