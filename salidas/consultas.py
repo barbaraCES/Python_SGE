@@ -20,6 +20,12 @@ import pandas as pd
 #      (empezaron antes o justo entonces y aún no han acabado) y lo que piden por categoría.
 #   3. pico: el máximo de esos valores por categoría.
 #   4. disp: unidades disponibles por categoría (stock menos las que están en reparación).
+#
+# Filtro de consumibles: "(? = 0 OR m.es_consumible = 0)". Si se pasa 0 (no excluir),
+# la primera parte es verdadera y entran todos; si se pasa 1, solo los no consumibles.
+# Va en dos sitios (demanda y disponibles), así que el valor se pasa dos veces.
+# El final usa JOIN disp (no LEFT JOIN): una categoría que se queda sin materiales
+# tras el filtro (Consumibles) no sale, en vez de salir con 0 / 0.
 SQL_DEMANDA_POR_CATEGORIA = """
 WITH instantes AS (
     SELECT DISTINCT fecha_sesion, hora_inicio_sesion AS hora
@@ -37,6 +43,7 @@ demanda_instante AS (
      AND s.estado <> 'cancelada'
     JOIN sesion_material sm ON sm.id_sesion = s.id_sesion
     JOIN material m         ON m.id_material = sm.id_material
+    WHERE (? = 0 OR m.es_consumible = 0)
     GROUP BY i.fecha_sesion, i.hora, m.id_categoria
 ),
 pico AS (
@@ -45,28 +52,36 @@ pico AS (
     GROUP BY id_categoria
 ),
 disp AS (
-    SELECT id_categoria, SUM(stock_total - en_reparacion) AS disponibles
-    FROM material
-    GROUP BY id_categoria
+    SELECT m.id_categoria, SUM(m.stock_total - m.en_reparacion) AS disponibles
+    FROM material m
+    WHERE (? = 0 OR m.es_consumible = 0)
+    GROUP BY m.id_categoria
 )
-SELECT c.nombre_categoria        AS categoria,
-       COALESCE(p.demanda, 0)     AS demanda,
-       COALESCE(d.disponibles, 0) AS disponibles
+SELECT c.nombre_categoria    AS categoria,
+       COALESCE(p.demanda, 0) AS demanda,
+       d.disponibles          AS disponibles
 FROM categoria c
+JOIN disp d      ON d.id_categoria = c.id_categoria
 LEFT JOIN pico p ON p.id_categoria = c.id_categoria
-LEFT JOIN disp d ON d.id_categoria = c.id_categoria
 ORDER BY c.id_categoria  -- por nombre, SQLite pondría 'Ópticas' tras 'Soportes' (Ó > z)
 """
 
 
-def demanda_por_categoria(con, fecha_ini, fecha_fin):
+def demanda_por_categoria(con, fecha_ini, fecha_fin, excluir_consumibles=True):
     """Demanda pico frente a unidades disponibles, por categoría, entre dos fechas (incluidas).
 
+    excluir_consumibles: si es True (por defecto), no cuenta el material consumible.
+        Se gasta y no vuelve, así que compararlo con el stock no tiene sentido, y además
+        su stock (tarjetas, pilas...) es tan alto que aplasta la escala del gráfico.
     Devuelve un DataFrame con las columnas: categoria, demanda, disponibles.
-    Las categorías sin sesiones en el rango salen con demanda 0.
+    Las categorías sin sesiones en el rango salen con demanda 0; las que no tienen
+    ningún material (tras el filtro) no salen.
     """
+    excluir = int(bool(excluir_consumibles))
     return pd.read_sql_query(
-        SQL_DEMANDA_POR_CATEGORIA, con, params=(str(fecha_ini), str(fecha_fin))
+        SQL_DEMANDA_POR_CATEGORIA,
+        con,
+        params=(str(fecha_ini), str(fecha_fin), excluir, excluir),
     )
 
 
