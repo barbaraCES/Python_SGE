@@ -18,6 +18,24 @@ class GeneradorGraficos:
     COLORES_ESTADO = {"confirmada": "#2a9d4b", "pendiente": "#f2a516", "borrador": "#9e9e9e"}
     FIN_DE_SEMANA = ("Sábado", "Domingo")
 
+    # Tipos de gráfico que puede elegir el usuario para ver la distribución.
+    # Diccionario nombre -> función de Seaborn: añadir un tipo es añadir una línea,
+    # sin cadenas de if/elif. Las tres funciones aceptan los mismos argumentos básicos.
+    TIPOS_DISTRIBUCION = {
+        "boxplot": sb.boxplot,
+        "violinplot": sb.violinplot,
+        "stripplot": sb.stripplot,
+    }
+    # Opciones propias de cada tipo:
+    #   violinplot cut=0: no alarga el violín más allá del mínimo y el máximo reales
+    #                     (si no, saldrían "unidades" negativas).
+    #   stripplot jitter: separa un poco los puntos en horizontal para que no se tapen.
+    OPCIONES_DISTRIBUCION = {
+        "boxplot": {},
+        "violinplot": {"cut": 0},
+        "stripplot": {"jitter": 0.25, "size": 6},
+    }
+
     def _sin_datos(self, ax, titulo):
         """Deja el ax con un aviso en vez de un gráfico vacío (o un error de Seaborn)."""
         ax.set_title(titulo)
@@ -141,35 +159,98 @@ class GeneradorGraficos:
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))  # unidades: sin 2.5, 7.5...
         ax.legend(title="Categoría", loc="lower right")
 
+    def unidades_por_sesion(self, ax, df, tipo="boxplot",
+                            titulo="Unidades pedidas por sesión y categoría"):
+        """Distribución de las unidades que pide cada sesión, por categoría.
+
+        df: el DataFrame de consultas.unidades_por_sesion()
+            (una fila por sesión y categoría: id_sesion, fecha_sesion, categoria, unidades).
+        tipo: 'boxplot', 'violinplot' o 'stripplot' (lo elige el usuario).
+        """
+        if tipo not in self.TIPOS_DISTRIBUCION:
+            raise ValueError(
+                f"Tipo de gráfico no válido: {tipo!r}. "
+                f"Usa uno de: {', '.join(self.TIPOS_DISTRIBUCION)}"
+            )
+        if df.empty:
+            self._sin_datos(ax, titulo)
+            return
+
+        dibujar = self.TIPOS_DISTRIBUCION[tipo]
+        # hue igual que x y legend=False: es la forma de Seaborn 0.13 de dar un color
+        # por categoría. palette sin hue da un aviso (FutureWarning).
+        dibujar(
+            data=df,
+            x="categoria",
+            y="unidades",
+            hue="categoria",
+            legend=False,
+            palette="Set2",
+            ax=ax,
+            **self.OPCIONES_DISTRIBUCION[tipo],
+        )
+
+        ax.set_title(f"{titulo} ({tipo})")
+        ax.set_xlabel("Categoría")
+        ax.set_ylabel("Unidades por sesión")
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.tick_params(axis="x", labelrotation=20)
+
 
 if __name__ == "__main__":
     # Ventana de prueba. Ejecutar desde la raíz del proyecto:
     #   python -m salidas.graficos
+    # Muestra el gráfico de unidades por sesión con un desplegable para elegir el tipo.
     import tkinter as tk
     from contextlib import closing
+    from tkinter import ttk
 
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     from matplotlib.figure import Figure
 
     from salidas.config import conectar
-    from salidas.consultas import demanda_por_categoria
+    from salidas.consultas import unidades_por_sesion
 
+    # Se consulta una sola vez: al cambiar de tipo solo se vuelve a dibujar.
     with closing(conectar()) as con:
-        datos = demanda_por_categoria(con, "2027-01-11", "2027-01-22")
+        datos = unidades_por_sesion(con, "2027-01-11", "2027-01-22")
 
+    generador = GeneradorGraficos()
     ventana = tk.Tk()
     ventana.title("Prueba de gráficos - bloque C")
+
+    # Barra superior con el selector de tipo.
+    barra = ttk.Frame(ventana, padding=8)
+    barra.pack(fill="x")
+    ttk.Label(barra, text="Tipo de gráfico:").pack(side="left")
+    tipo_elegido = tk.StringVar(value="boxplot")
+    selector = ttk.Combobox(
+        barra,
+        textvariable=tipo_elegido,
+        values=list(GeneradorGraficos.TIPOS_DISTRIBUCION),
+        state="readonly",  # solo se puede elegir de la lista, no escribir
+        width=12,
+    )
+    selector.pack(side="left", padx=6)
 
     # Figure de matplotlib, no plt.figure(): pyplot guarda las figuras en un estado
     # global y puede abrir sus propias ventanas. Aquí la ventana es la de Tkinter.
     figura = Figure(figsize=(8, 5), dpi=100)
     ax = figura.add_subplot()
-    GeneradorGraficos().demanda_frente_stock(ax, datos)
-    figura.tight_layout()
 
     # FigureCanvasTkAgg convierte la Figure en un widget de Tkinter.
     lienzo = FigureCanvasTkAgg(figura, master=ventana)
-    lienzo.draw()
     lienzo.get_tk_widget().pack(fill="both", expand=True)
+
+    def redibujar(evento=None):
+        """Borra el ax, dibuja el tipo elegido y refresca el lienzo (misma ventana)."""
+        ax.clear()
+        generador.unidades_por_sesion(ax, datos, tipo=tipo_elegido.get())
+        figura.tight_layout()
+        lienzo.draw()
+
+    # <<ComboboxSelected>> salta cuando el usuario elige un valor de la lista.
+    selector.bind("<<ComboboxSelected>>", redibujar)
+    redibujar()
 
     ventana.mainloop()
