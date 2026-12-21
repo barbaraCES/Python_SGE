@@ -7,8 +7,10 @@ import numbers
 from pathlib import Path
 
 import pandas as pd
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
+
+from salidas import estilo
 
 
 class ExportadorExcel:
@@ -29,14 +31,20 @@ class ExportadorExcel:
         "gravedad": "Gravedad", "pedidas": "Pedidas", "disponibles": "Disponibles",
         "falta": "Falta", "con_sesiones": "Choca con",
     }
-    # Colores en hexadecimal RRGGBB (los mismos tonos que usa Excel en su formato condicional).
-    RELLENO_ROJO = PatternFill(fill_type="solid", start_color="FFC7CE")
-    LETRA_ROJA = Font(color="9C0006")
-    RELLENO_AMBAR = PatternFill(fill_type="solid", start_color="FFEB9C")
-    LETRA_AMBAR = Font(color="9C5700")
-    RELLENO_CABECERA = PatternFill(fill_type="solid", start_color="305496")
-    LETRA_CABECERA = Font(bold=True, color="FFFFFF")
-    LETRA_CANCELADA = Font(italic=True, color="808080")
+    # Estilo del CES (colores de estilo.py; openpyxl los quiere sin "#": hex_excel).
+    # Sin rellenos: la jerarquía la marcan la negrita y las líneas, y el color de la
+    # letra solo da información (qué falla y cuánto).
+    LETRA_CABECERA = Font(bold=True, color=estilo.hex_excel(estilo.AZUL_CES))
+    BORDE_CABECERA = Border(bottom=Side(style="medium", color=estilo.hex_excel(estilo.AZUL_CES)))
+    BORDE_FILA = Border(bottom=Side(style="thin", color=estilo.hex_excel(estilo.LINEA)))
+    # Rojo = el de "cancelada" (falta material o espacio ocupado); ámbar = el de
+    # "pendiente" (al límite): los mismos tonos que la ficha y los gráficos.
+    COLOR_LETRA = {
+        "rojo": estilo.hex_excel(estilo.COLOR_ESTADO["cancelada"]),
+        "ambar": estilo.hex_excel(estilo.COLOR_ESTADO["pendiente"]),
+    }
+    # Sesión cancelada: gris y cursiva, se ve pero no llama la atención.
+    LETRA_CANCELADA = Font(italic=True, color=estilo.hex_excel(estilo.GRIS))
     # Gravedad del conflicto -> color. Rojo: falta material o el espacio está ocupado.
     COLOR_GRAVEDAD = {"falta": "rojo", "ocupado": "rojo", "al límite": "ambar"}
 
@@ -88,33 +96,35 @@ class ExportadorExcel:
         # El "with" cierra y guarda el archivo al salir, aunque haya un error.
         with pd.ExcelWriter(ruta, engine="openpyxl") as escritor:
             df.to_excel(escritor, sheet_name=hoja, index=False)  # index=False: sin columna 0,1,2...
-            hoja_excel = escritor.sheets[hoja]
-            self._ajustar_anchos(hoja_excel)
-            hoja_excel.freeze_panes = "A2"  # la cabecera se queda fija al bajar
+            # Mismo aspecto que el informe semanal: cabecera, líneas, anchos y cabecera fija.
+            self._formatear_hoja(escritor.sheets[hoja])
         return ruta
 
     # --- Informe semanal --------------------------------------------------------------
 
-    def _pintar_fila(self, hoja, fila, color, fuente=None):
-        """Rellena de color todas las celdas de una fila de la hoja (fila 1 = cabecera)."""
-        relleno, letra = {
-            "rojo": (self.RELLENO_ROJO, self.LETRA_ROJA),
-            "ambar": (self.RELLENO_AMBAR, self.LETRA_AMBAR),
-        }[color]
+    def _colorear_fila(self, hoja, fila, color):
+        """Pone en color la letra de toda una fila de la hoja (fila 1 = cabecera)."""
+        letra = Font(color=self.COLOR_LETRA[color])
         for celda in hoja[fila]:
-            celda.fill = relleno
-            celda.font = fuente or letra
+            celda.font = letra
 
     def _formatear_hoja(self, hoja, columnas_fecha=()):
-        """Cabecera con fondo azul y letra blanca, fechas dd/mm/aaaa, anchos y cabecera fija."""
+        """Estilo del CES: cabecera en negrita azul con línea debajo, una línea fina
+        bajo cada fila, fechas dd/mm/aaaa, anchos y cabecera fija."""
         for celda in hoja[1]:
-            celda.fill = self.RELLENO_CABECERA
             celda.font = self.LETRA_CABECERA
+            celda.border = self.BORDE_CABECERA
+        # Bordes en todas las filas de datos (max_row: la última fila con algo escrito).
+        for fila in hoja.iter_rows(min_row=2, max_row=hoja.max_row):
+            for celda in fila:
+                celda.border = self.BORDE_FILA
         for numero in columnas_fecha:  # número de columna (1 = A)
             for (celda,) in hoja.iter_rows(min_row=2, min_col=numero, max_col=numero):
                 celda.number_format = "DD/MM/YYYY"
         self._ajustar_anchos(hoja)
         hoja.freeze_panes = "A2"
+        # Sin la cuadrícula gris de Excel: solo se ven las líneas propias, como en la ficha.
+        hoja.sheet_view.showGridLines = False
 
     @staticmethod
     def _columna(cabeceras, nombre):
@@ -139,8 +149,8 @@ class ExportadorExcel:
 
         sesiones:   DataFrame de consultas.sesiones_semana()
         conflictos: DataFrame de consultas.conflictos() de esa misma semana
-        Colores: rojo si falta material o el espacio está ocupado dos veces;
-        ámbar si el material va al límite. En la hoja de sesiones, cada sesión
+        Color de la letra: rojo si falta material o el espacio está ocupado dos
+        veces; ámbar si el material va al límite. En la hoja de sesiones, cada sesión
         lleva el color de su conflicto más grave. Las canceladas, en gris y cursiva.
         Devuelve la ruta final (Path).
         """
@@ -174,7 +184,7 @@ class ExportadorExcel:
                     for celda in hoja[fila]:
                         celda.font = self.LETRA_CANCELADA
                 elif id_sesion in color_sesion:
-                    self._pintar_fila(hoja, fila, color_sesion[id_sesion])
+                    self._colorear_fila(hoja, fila, color_sesion[id_sesion])
             self._formatear_hoja(hoja, columnas_fecha=[self._columna(self.CABECERAS_SESIONES, "fecha_sesion")])
 
             # --- Hoja Conflictos ---
@@ -183,10 +193,11 @@ class ExportadorExcel:
                 hoja["A2"] = "Sin conflictos esta semana"
             col_falta = self._columna(self.CABECERAS_CONFLICTOS, "falta")
             for fila, gravedad in enumerate(hoja_conflictos["gravedad"], start=2):
-                self._pintar_fila(hoja, fila, self.COLOR_GRAVEDAD[gravedad])
+                self._colorear_fila(hoja, fila, self.COLOR_GRAVEDAD[gravedad])
                 # El número que falta, además, en negrita: es lo que hay que resolver.
                 if gravedad == "falta":
-                    hoja.cell(row=fila, column=col_falta).font = Font(bold=True, color="9C0006")
+                    hoja.cell(row=fila, column=col_falta).font = Font(
+                        bold=True, color=self.COLOR_LETRA["rojo"])
             self._formatear_hoja(hoja, columnas_fecha=[self._columna(self.CABECERAS_CONFLICTOS, "fecha_sesion")])
 
         return ruta
