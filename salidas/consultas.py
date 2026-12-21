@@ -454,6 +454,10 @@ JOIN activas b
  AND b.hora_inicio_sesion < a.hora_fin_sesion
  AND a.hora_inicio_sesion < b.hora_fin_sesion
 JOIN espacio e ON e.id_espacio = a.id_espacio
+-- Los puntos de recogida (DTO técnico, furgo...) tienen comprueba_solape = 0: ahí
+-- pueden coincidir varias prácticas sin que sea un conflicto. El material de esas
+-- sesiones sí se sigue comprobando (eso es SQL_CONFLICTOS_MATERIAL).
+WHERE e.comprueba_solape = 1
 GROUP BY a.id_sesion
 """
 
