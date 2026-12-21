@@ -368,6 +368,43 @@ def ficha_sesion(con, id_sesion):
     return cabecera.iloc[0].to_dict(), material
 
 
+# Otras sesiones que ocupan el mismo espacio a la vez que una sesión dada (para el
+# aviso de la ficha). Mismo criterio que SQL_CONFLICTOS_ESPACIO:
+#   - solape estricto: o.inicio < s.fin AND s.inicio < o.fin;
+#   - no cuentan las canceladas, ni la otra ni la propia (s.estado <> 'cancelada'):
+#     una sesión cancelada no ocupa nada, no tiene sentido avisarla;
+#   - en los puntos de recogida (comprueba_solape = 0) no hay aviso.
+SQL_SOLAPES_ESPACIO = """
+SELECT o.id_sesion,
+       p.codigo_plantilla_P AS codigo,
+       o.hora_inicio_sesion,
+       o.hora_fin_sesion
+FROM sesion s
+JOIN espacio e ON e.id_espacio = s.id_espacio
+JOIN sesion o
+  ON o.fecha_sesion = s.fecha_sesion
+ AND o.id_espacio   = s.id_espacio
+ AND o.id_sesion   <> s.id_sesion
+ AND o.hora_inicio_sesion < s.hora_fin_sesion
+ AND s.hora_inicio_sesion < o.hora_fin_sesion
+JOIN plantilla_practica p ON p.id_plantilla_P = o.id_plantilla_P
+WHERE s.id_sesion = ?
+  AND s.estado <> 'cancelada'
+  AND o.estado <> 'cancelada'
+  AND e.comprueba_solape = 1
+ORDER BY o.hora_inicio_sesion, o.id_sesion
+"""
+
+
+def solapes_espacio(con, id_sesion):
+    """Sesiones que coinciden en espacio y hora con id_sesion.
+
+    DataFrame con id_sesion, codigo, hora_inicio_sesion y hora_fin_sesion
+    (vacío si no hay solape).
+    """
+    return pd.read_sql_query(SQL_SOLAPES_ESPACIO, con, params=(int(id_sesion),))
+
+
 # Conflictos (equivale a disponibilidad.conflictos del contrato). Dos consultas:
 #
 # 1) MATERIAL: para cada sesión y cada material que pide, el pico de demanda
