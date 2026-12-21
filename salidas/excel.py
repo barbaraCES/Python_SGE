@@ -211,8 +211,6 @@ class ImportadorExcel:
     # Columnas obligatorias: nombre interno -> cómo se llama en el Excel (para el aviso).
     OBLIGATORIAS = {"nombre_material": "Nombre", "categoria": "Categoría", "stock_total": "Stock"}
     LARGO_MAXIMO_NOMBRE = 45  # VARCHAR(45) en la tabla material
-    SI = {"sí", "si", "s", "1", "x", "true"}
-    NO = {"no", "n", "0", "", "false"}
 
     @staticmethod
     def _a_entero(valor):
@@ -232,17 +230,18 @@ class ImportadorExcel:
         raise ValueError
 
     def _a_consumible(self, valor):
-        """'sí' / 'no' / 1 / 0 / vacía -> 1 o 0. Lanza ValueError si no se entiende."""
+        """Celda de es_consumible -> 1 o 0. Lanza ValueError si no es 0 o 1.
+
+        Solo se aceptan 0 y 1, como en la columna de la base (CHECK IN (0, 1)) y como
+        pide el formato del profesor: "sí", "x" o "true" son error, no se adivinan.
+        Vacía vale 0, el valor por defecto de la columna.
+        """
         if pd.isna(valor):
             return 0
-        texto = str(valor).strip().lower()
-        if texto.endswith(".0"):  # 1.0 de Excel -> "1"
-            texto = texto[:-2]
-        if texto in self.SI:
-            return 1
-        if texto in self.NO:
-            return 0
-        raise ValueError
+        numero = self._a_entero(valor)  # 1.0 de Excel -> 1; "sí" -> ValueError
+        if numero not in (0, 1):
+            raise ValueError
+        return numero
 
     def leer_inventario(self, ruta, categorias_validas, hoja=0):
         """Lee la hoja de inventario y separa las filas buenas de las erróneas.
@@ -328,7 +327,7 @@ class ImportadorExcel:
             try:
                 consumible = self._a_consumible(registro.get("es_consumible"))
             except ValueError:
-                fallos.append(f"'consumible' debe ser sí o no ({registro.get('es_consumible')})")
+                fallos.append(f"'es_consumible' debe ser 0 o 1 ({registro.get('es_consumible')})")
 
             if fallos:
                 errores.append(f"Fila {fila}: " + "; ".join(fallos))
