@@ -377,7 +377,12 @@ def ficha_sesion(con, id_sesion):
 #    demanda:      en cada instante, unidades de cada material que piden las sesiones en marcha.
 #    pico_sesion:  para la sesión a, el máximo de la demanda en los instantes que caen
 #                  dentro de su horario (a.inicio <= instante < a.fin).
-#    Sale si pedidas >= disponibles: falta (>) o al límite (=).
+#                  También guarda propias: lo que pide la sesión a ella sola.
+#    Sale si:
+#      - falta:     pedidas > disponibles (aunque la sesión esté sola: pide más de lo que hay).
+#      - al límite: pedidas = disponibles Y pedidas > propias, es decir, otra sesión
+#                   comparte ese material en el pico. Una sesión sola que pide todo lo
+#                   que hay (1 consola de 1) no es un conflicto: no avisa.
 #    con_sesiones: las otras sesiones que se solapan con a y piden ese material
 #                  (GROUP_CONCAT las une en un texto "3, 5").
 #
@@ -408,7 +413,7 @@ demanda AS (
     GROUP BY i.fecha_sesion, i.hora, sm.id_material
 ),
 pico_sesion AS (
-    SELECT a.id_sesion, sm.id_material, MAX(d.unidades) AS pedidas
+    SELECT a.id_sesion, sm.id_material, sm.cantidad AS propias, MAX(d.unidades) AS pedidas
     FROM activas a
     JOIN sesion_material sm ON sm.id_sesion = a.id_sesion
     JOIN demanda d
@@ -416,7 +421,7 @@ pico_sesion AS (
      AND d.id_material  = sm.id_material
      AND a.hora_inicio_sesion <= d.hora
      AND d.hora < a.hora_fin_sesion
-    GROUP BY a.id_sesion, sm.id_material
+    GROUP BY a.id_sesion, sm.id_material, sm.cantidad
 )
 SELECT 'material'                       AS tipo,
        CASE WHEN ps.pedidas > m.stock_total - m.en_reparacion
@@ -440,7 +445,8 @@ SELECT 'material'                       AS tipo,
 FROM pico_sesion ps
 JOIN activas a  ON a.id_sesion   = ps.id_sesion
 JOIN material m ON m.id_material = ps.id_material
-WHERE ps.pedidas >= m.stock_total - m.en_reparacion
+WHERE ps.pedidas > m.stock_total - m.en_reparacion
+   OR (ps.pedidas = m.stock_total - m.en_reparacion AND ps.pedidas > ps.propias)
 """
 
 SQL_CONFLICTOS_ESPACIO = """
@@ -484,7 +490,8 @@ def conflictos(con, fecha_ini, fecha_fin):
 
     Una fila por sesión y recurso en conflicto. Columnas:
       tipo         'material' o 'espacio'
-      gravedad     'falta', 'al límite' (material) u 'ocupado' (espacio)
+      gravedad     'falta', 'al límite' (material) u 'ocupado' (espacio).
+                   'al límite' solo si otra sesión comparte ese material a la vez.
       fecha_sesion, id_sesion, hora_inicio_sesion, hora_fin_sesion
       recurso      nombre del material o del espacio
       pedidas, disponibles, falta   solo en material (vacías en espacio)
