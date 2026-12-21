@@ -14,6 +14,7 @@ Uso:
 """
 
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,6 +24,19 @@ RAIZ = Path(__file__).resolve().parent.parent
 RUTA_BD = RAIZ / "datos" / "stock.db"
 RUTA_ESQUEMA = RAIZ / "bd" / "esquema.sql"
 RUTA_DATOS_EJEMPLO = RAIZ / "bd" / "datos_ejemplo.sql"
+
+
+def normalizar(texto):
+    """
+    Pasa un texto a minúsculas y le quita las tildes: 'TRÍPODE' → 'tripode'.
+    LIKE de SQLite solo ignora mayúsculas en letras sin tilde, así que los
+    filtros de texto usan esta función para que Dorleta pueda escribir
+    'tripode', 'Trípode' o 'TRIPODE' y encontrar lo mismo.
+    """
+    if texto is None:
+        return None
+    descompuesto = unicodedata.normalize("NFD", str(texto).lower())
+    return "".join(c for c in descompuesto if unicodedata.category(c) != "Mn")
 
 
 class Conexion:
@@ -48,6 +62,8 @@ class Conexion:
         self.con.row_factory = sqlite3.Row
         # SQLite trae las claves ajenas desactivadas: hay que activarlas en cada conexión
         self.con.execute("PRAGMA foreign_keys = ON")
+        # Función SQL propia para buscar sin distinguir mayúsculas ni tildes
+        self.con.create_function("normalizar", 1, normalizar, deterministic=True)
 
         self._crear_tablas()
         if self.cargar_ejemplo and self._esta_vacia():
