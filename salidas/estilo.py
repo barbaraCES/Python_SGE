@@ -69,3 +69,71 @@ def hay_fuentes():
 def hay_logo():
     """True si está el logo. Si no, la ficha deja el hueco marcado."""
     return RUTA_LOGO.exists()
+
+
+# --- Gráficos (matplotlib / Seaborn) ------------------------------------------------
+PALETA_CES = "CES"  # nombre que ve el usuario en el selector de colores
+
+
+def paleta_ces(n):
+    """n colores para categorías, del AZUL_CES al AZUL_PIZARRA y hacia LINEA.
+
+    blend_palette mezcla los colores que se le dan en n pasos. Se piden n + 1 y se
+    quita el último porque sería LINEA, demasiado claro para una barra sobre blanco.
+    Con muchas categorías los azules se parecen: para eso el usuario puede elegir
+    otra paleta (Set2...) en el selector.
+    """
+    import seaborn as sb  # aquí y no arriba: la ficha y el Excel no necesitan Seaborn
+    return sb.blend_palette([AZUL_CES, AZUL_PIZARRA, LINEA], n_colors=n + 1)[:n]
+
+
+def aplicar_tema_graficos():
+    """Tema común de todos los gráficos. Devuelve la familia de letra usada.
+
+    Fira Sans si están las TTF; si no, la sans-serif por defecto de matplotlib.
+    Solo se registran Regular y Bold: matplotlib lee mal el peso de Medium y SemiBold
+    (los toma por normales) y podría usarlas en lugar de la Regular.
+
+    sb.set_theme cambia la configuración GLOBAL de matplotlib (rcParams): afecta a
+    todos los gráficos que se dibujen después, que es justo lo que se quiere.
+    """
+    import seaborn as sb
+    from matplotlib import font_manager
+
+    familia = "sans-serif"
+    if hay_fuentes():
+        for peso in ("regular", "bold"):
+            font_manager.fontManager.addfont(FUENTES_FIRA[peso])
+        familia = "Fira Sans"
+
+    sb.set_theme(style="white", rc={
+        "font.family": familia,
+        # Títulos a la izquierda, en TINTA y negrita: jerarquía con tamaño y peso.
+        "axes.titlelocation": "left",
+        "axes.titlecolor": TINTA,
+        "axes.titlesize": 12,
+        "axes.titleweight": "bold",
+        "axes.titlepad": 10,
+        # Ejes y textos secundarios en gris: no compiten con los datos.
+        "axes.labelcolor": GRIS,
+        "axes.labelsize": 9,
+        "xtick.color": GRIS,
+        "ytick.color": GRIS,
+        "xtick.labelsize": 9,
+        "ytick.labelsize": 9,
+        "text.color": TINTA,
+        # Solo los ejes de abajo y la izquierda, finos y claros.
+        "axes.edgecolor": LINEA,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        # Rejilla ligera, detrás de las barras; cada gráfico elige en qué eje.
+        "axes.grid": False,
+        "grid.color": LINEA,
+        "grid.linewidth": 0.6,
+        "axes.axisbelow": True,
+        # Leyenda sin caja.
+        "legend.frameon": False,
+        "legend.fontsize": 9,
+        "legend.title_fontsize": 9,
+    })
+    return familia

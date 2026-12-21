@@ -2,7 +2,7 @@
 
 Ejemplo de archivo (salidas/preferencias.json):
     {
-        "paleta": "Set2",
+        "paleta": "CES",
         "tipo_grafico": "violinplot"
     }
 """
@@ -10,19 +10,21 @@ import json
 from pathlib import Path
 
 from salidas.config import RUTA_PREFERENCIAS
+from salidas.estilo import PALETA_CES
 from salidas.graficos import GeneradorGraficos
 
 
 class Preferencias:
     """Lee y guarda las preferencias. Si el archivo falta o está mal, usa las de por defecto."""
 
-    POR_DEFECTO = {"tipo_grafico": "boxplot", "paleta": "Set2"}
+    POR_DEFECTO = {"tipo_grafico": "boxplot", "paleta": PALETA_CES}
 
     # Valores permitidos para cada clave. Los tipos salen de GeneradorGraficos para no
-    # repetir la lista en dos sitios; las paletas son paletas de Seaborn.
+    # repetir la lista en dos sitios. Paletas: la del CES (por defecto) y varias de
+    # Seaborn, que distinguen mejor muchas categorías.
     VALIDOS = {
         "tipo_grafico": tuple(GeneradorGraficos.TIPOS_DISTRIBUCION),
-        "paleta": ("Set2", "pastel", "deep", "muted", "colorblind"),
+        "paleta": (PALETA_CES, "Set2", "pastel", "deep", "muted", "colorblind"),
     }
 
     def __init__(self, ruta=RUTA_PREFERENCIAS):

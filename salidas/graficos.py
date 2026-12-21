@@ -10,14 +10,24 @@ from pathlib import Path
 import seaborn as sb
 from matplotlib.ticker import MaxNLocator
 
+from salidas import estilo
+
+# Tema del CES (Fira Sans, títulos a la izquierda, rejilla ligera). Se aplica al
+# IMPORTAR este módulo y no al crear GeneradorGraficos: matplotlib fija la letra de
+# los ejes al crear la figura, y la interfaz puede crear la Figure antes que el
+# generador. Los import van siempre al principio, antes de crear cualquier figura.
+FUENTE = estilo.aplicar_tema_graficos()
+
 
 class GeneradorGraficos:
     """Dibuja cada consulta del bloque C en el Axes que se le pasa."""
 
-    # Colores fijos para que "Demanda" y "Disponibles" se vean igual en todos los gráficos.
-    COLORES_DEMANDA = {"Demanda pico": "#d1495b", "Disponibles": "#2e86ab"}
-    # Colores del semáforo del mockup. Las canceladas no llegan (las quita la consulta).
-    COLORES_ESTADO = {"confirmada": "#2a9d4b", "pendiente": "#f2a516", "borrador": "#9e9e9e"}
+    # Colores fijos (de estilo.py) para que "Demanda" y "Disponibles" se vean igual en
+    # todos los gráficos: la demanda en el azul fuerte, lo disponible en el pizarra.
+    COLORES_DEMANDA = {"Demanda pico": estilo.AZUL_CES, "Disponibles": estilo.AZUL_PIZARRA}
+    # Los mismos colores de estado que la ficha PDF. Las canceladas no llegan (las
+    # quita la consulta). El orden del diccionario es el orden de la leyenda.
+    COLORES_ESTADO = {e: estilo.COLOR_ESTADO[e] for e in ("confirmada", "pendiente", "borrador")}
     FIN_DE_SEMANA = ("Sábado", "Domingo")
 
     # Tipos de gráfico que puede elegir el usuario para ver la distribución.
@@ -32,16 +42,24 @@ class GeneradorGraficos:
     #   violinplot cut=0: no alarga el violín más allá del mínimo y el máximo reales
     #                     (si no, saldrían "unidades" negativas).
     #   stripplot jitter: separa un poco los puntos en horizontal para que no se tapen.
+    #   saturation=1: colores exactos de estilo.py (stripplot no la admite ni la necesita).
     OPCIONES_DISTRIBUCION = {
-        "boxplot": {},
-        "violinplot": {"cut": 0},
+        "boxplot": {"saturation": 1},
+        "violinplot": {"cut": 0, "saturation": 1},
         "stripplot": {"jitter": 0.25, "size": 6},
     }
+
+    @staticmethod
+    def _colores(paleta, n):
+        """Lista de n colores: la paleta del CES o una paleta de Seaborn por su nombre."""
+        if paleta == estilo.PALETA_CES:
+            return estilo.paleta_ces(n)
+        return sb.color_palette(paleta, n)
 
     def _sin_datos(self, ax, titulo):
         """Deja el ax con un aviso en vez de un gráfico vacío (o un error de Seaborn)."""
         ax.set_title(titulo)
-        ax.text(0.5, 0.5, "No hay sesiones en este rango de fechas",
+        ax.text(0.5, 0.5, "No hay sesiones en este rango de fechas", color=estilo.GRIS,
                 ha="center", va="center", transform=ax.transAxes)
         ax.set_axis_off()
 
@@ -88,6 +106,7 @@ class GeneradorGraficos:
             y="unidades",
             hue="serie",
             palette=self.COLORES_DEMANDA,
+            saturation=1,   # colores exactos de estilo.py (por defecto Seaborn los apaga un 25 %)
             errorbar=None,  # cada barra es un solo valor: no hay intervalo que pintar
             ax=ax,
         )
@@ -99,6 +118,7 @@ class GeneradorGraficos:
         ax.set_title(titulo)
         ax.set_xlabel("Categoría")
         ax.set_ylabel("Unidades")
+        ax.grid(axis="y")  # rejilla solo en el eje de los valores
         ax.legend(title=None)
         ax.tick_params(axis="x", labelrotation=20)
 
@@ -128,6 +148,7 @@ class GeneradorGraficos:
             order=dias,
             hue_order=estados,
             palette=self.COLORES_ESTADO,
+            saturation=1,
             ax=ax,
         )
 
@@ -141,9 +162,10 @@ class GeneradorGraficos:
         ax.set_ylabel("Número de sesiones")
         # Se cuentan sesiones: el eje y solo con números enteros (sin 0.5, 1.5...).
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(axis="y")
         ax.legend(title="Estado")
 
-    def material_mas_usado(self, ax, df, titulo="Material más usado", paleta="Set2"):
+    def material_mas_usado(self, ax, df, titulo="Material más usado", paleta=estilo.PALETA_CES):
         """Barras horizontales: unidades pedidas de cada material, de más a menos.
 
         df: el DataFrame de consultas.material_mas_usado()
@@ -161,7 +183,8 @@ class GeneradorGraficos:
             hue="categoria",               # color según la categoría del material
             order=df["material"],          # el orden de la consulta: el más usado arriba
             hue_order=df["categoria"].unique(),
-            palette=paleta,
+            palette=self._colores(paleta, df["categoria"].nunique()),
+            saturation=1,
             dodge=False,                   # cada material tiene una sola categoría: sin esto
                                            # seaborn podría estrechar y desplazar las barras
             errorbar=None,
@@ -177,16 +200,18 @@ class GeneradorGraficos:
         ax.set_xlabel("Unidades pedidas")
         ax.set_ylabel(None)  # los nombres de material ya se explican solos
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))  # unidades: sin 2.5, 7.5...
+        ax.grid(axis="x")  # barras horizontales: los valores van en el eje x
         ax.legend(title="Categoría", loc="lower right")
 
     def unidades_por_sesion(self, ax, df, tipo="boxplot",
-                            titulo="Unidades pedidas por sesión y categoría", paleta="Set2"):
+                            titulo="Unidades pedidas por sesión y categoría",
+                            paleta=estilo.PALETA_CES):
         """Distribución de las unidades que pide cada sesión, por categoría.
 
         df: el DataFrame de consultas.unidades_por_sesion()
             (una fila por sesión y categoría: id_sesion, fecha_sesion, categoria, unidades).
         tipo: 'boxplot', 'violinplot' o 'stripplot' (lo elige el usuario).
-        paleta: nombre de una paleta de Seaborn (lo elige el usuario).
+        paleta: "CES" o el nombre de una paleta de Seaborn (lo elige el usuario).
         """
         if tipo not in self.TIPOS_DISTRIBUCION:
             raise ValueError(
@@ -206,7 +231,7 @@ class GeneradorGraficos:
             y="unidades",
             hue="categoria",
             legend=False,
-            palette=paleta,
+            palette=self._colores(paleta, df["categoria"].nunique()),
             ax=ax,
             **self.OPCIONES_DISTRIBUCION[tipo],
         )
@@ -215,6 +240,7 @@ class GeneradorGraficos:
         ax.set_xlabel("Categoría")
         ax.set_ylabel("Unidades por sesión")
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(axis="y")
         ax.tick_params(axis="x", labelrotation=20)
 
 
