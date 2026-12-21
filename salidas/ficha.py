@@ -104,12 +104,19 @@ class GeneradorFicha:
         pdf.ln(4)
 
         # --- Titulación, módulo y práctica ---------------------------------------------
-        self._dato(pdf, "Titulación", cabecera["titulacion"], ancho_valor=ancho - 25)
-        self._dato(pdf, "Módulo", cabecera["modulo"], ancho_valor=ancho - 25)
+        # Una plantilla puede no tener módulo (y entonces tampoco titulación): en vez de
+        # dejar el hueco vacío se dice explícitamente.
+        self._dato(pdf, "Titulación", self._texto(cabecera["titulacion"]) or "Sin titulación",
+                   ancho_valor=ancho - 25)
+        self._dato(pdf, "Módulo", self._texto(cabecera["modulo"]) or "Sin módulo",
+                   ancho_valor=ancho - 25)
         pdf.ln(2)
         pdf.set_font("Helvetica", "B", 15)
-        pdf.cell(0, 9, self._texto(f"{cabecera['codigo']} · {cabecera['practica']}"),
-                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        # El nombre de la plantilla admite NULL: entonces el título es solo el código
+        # (con un f-string directo saldría "SON 02 · None").
+        practica = self._texto(cabecera["practica"])
+        titulo = f"{cabecera['codigo']} · {practica}" if practica else cabecera["codigo"]
+        pdf.cell(0, 9, self._texto(titulo), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         # El estado solo se muestra si no está confirmada: es lo que hay que vigilar.
         estado = cabecera["estado"]

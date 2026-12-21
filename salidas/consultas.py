@@ -279,8 +279,11 @@ SELECT s.id_sesion,
 FROM sesion s
 JOIN espacio e             ON e.id_espacio     = s.id_espacio
 JOIN plantilla_practica p  ON p.id_plantilla_P = s.id_plantilla_P
-JOIN modulo mo             ON mo.id_modulo     = p.id_modulo
-JOIN titulacion t          ON t.id_titulacion  = mo.id_titulacion
+-- LEFT JOIN: una plantilla puede no tener módulo (solo el área, p. ej. "PRÁCTICAS
+-- DE CÁMARA"). Con JOIN normal esa sesión desaparecería; así sale con módulo y
+-- titulación a NULL.
+LEFT JOIN modulo mo        ON mo.id_modulo     = p.id_modulo
+LEFT JOIN titulacion t     ON t.id_titulacion  = mo.id_titulacion
 """
 
 SQL_SESIONES_SEMANA = _SELECT_SESION + """

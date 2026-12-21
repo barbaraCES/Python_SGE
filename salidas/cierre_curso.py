@@ -21,8 +21,8 @@ CREATE TABLE "{tabla}" (
     hora_fin_sesion    TIME NOT NULL,
     profesor           VARCHAR(150) NOT NULL,
     estado             VARCHAR(20) NOT NULL,
-    titulacion         VARCHAR(100) NOT NULL,
-    modulo             VARCHAR(100) NOT NULL,
+    titulacion         VARCHAR(100),   -- NULL si la plantilla no tiene módulo
+    modulo             VARCHAR(100),
     codigo             VARCHAR(20) NOT NULL,
     practica           VARCHAR(45),
     espacio            VARCHAR(45) NOT NULL,
@@ -50,8 +50,9 @@ SELECT s.id_sesion, s.fecha_sesion, s.hora_inicio_sesion, s.hora_fin_sesion,
 FROM sesion s
 JOIN espacio e            ON e.id_espacio     = s.id_espacio
 JOIN plantilla_practica p ON p.id_plantilla_P = s.id_plantilla_P
-JOIN modulo mo            ON mo.id_modulo     = p.id_modulo
-JOIN titulacion t         ON t.id_titulacion  = mo.id_titulacion
+-- LEFT JOIN: una plantilla puede no tener módulo; la sesión se archiva igual.
+LEFT JOIN modulo mo       ON mo.id_modulo     = p.id_modulo
+LEFT JOIN titulacion t    ON t.id_titulacion  = mo.id_titulacion
 LEFT JOIN sesion_material sm ON sm.id_sesion   = s.id_sesion
 LEFT JOIN material m         ON m.id_material  = sm.id_material
 LEFT JOIN categoria c        ON c.id_categoria = m.id_categoria
