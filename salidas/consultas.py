@@ -257,7 +257,8 @@ def unidades_por_sesion(con, fecha_ini, fecha_fin):
 
 # Sesiones de una semana (equivale a sesion_repo.semana del contrato).
 # Una fila por sesión con todo lo que sale en la hoja de la reunión y en la ficha:
-# fecha, horario, espacio, profesor, titulación, módulo, práctica y estado.
+# fecha, horario, espacio, profesor, grupo, turno, equipos, titulación, módulo,
+# práctica y estado.
 # Incluye las canceladas: el informe las muestra con su estado para que se vea que
 # se cancelaron. Quien no las quiera, las filtra con df[df.estado != "cancelada"].
 #
@@ -271,7 +272,12 @@ SELECT s.id_sesion,
        s.hora_fin_sesion,
        e.nombre_espacio       AS espacio,
        s.profesor,
-       t.nombre_titulacion    AS titulacion,
+       g.codigo_grupo         AS grupo,
+       g.turno,
+       s.num_equipos,
+       -- Titulación del módulo; si la plantilla no tiene módulo, la del grupo.
+       -- COALESCE devuelve el primer valor que no sea NULL.
+       COALESCE(t.nombre_titulacion, tg.nombre_titulacion) AS titulacion,
        mo.nombre_modulo       AS modulo,
        p.codigo_plantilla_P   AS codigo,
        p.nombre_plantilla_P   AS practica,
@@ -284,6 +290,9 @@ JOIN plantilla_practica p  ON p.id_plantilla_P = s.id_plantilla_P
 -- titulación a NULL.
 LEFT JOIN modulo mo        ON mo.id_modulo     = p.id_modulo
 LEFT JOIN titulacion t     ON t.id_titulacion  = mo.id_titulacion
+-- id_grupo es NOT NULL en sesion: JOIN normal, toda sesión tiene grupo.
+JOIN grupo g               ON g.id_grupo       = s.id_grupo
+JOIN titulacion tg         ON tg.id_titulacion = g.id_titulacion
 """
 
 SQL_SESIONES_SEMANA = _SELECT_SESION + """
@@ -333,7 +342,7 @@ def sesiones_semana(con, fecha_lunes):
     Si fecha_lunes no es lunes, se usa el lunes de su semana (así no falla si la
     interfaz pasa, por ejemplo, el día de hoy).
     Devuelve un DataFrame con: id_sesion, fecha_sesion, hora_inicio_sesion,
-    hora_fin_sesion, espacio, profesor, titulacion, modulo, codigo, practica, estado.
+    hora_fin_sesion, espacio, profesor, grupo, turno, num_equipos, titulacion, modulo, codigo, practica, estado.
     """
     lunes = lunes_de(fecha_lunes)
     domingo = lunes + timedelta(days=6)  # hasta el domingo: no se pierde nada del finde
@@ -346,8 +355,8 @@ def ficha_sesion(con, id_sesion):
     """Datos para la ficha PDF de una sesión. Devuelve (cabecera, material).
 
     cabecera: diccionario con id_sesion, fecha_sesion, hora_inicio_sesion,
-              hora_fin_sesion, espacio, profesor, titulacion, modulo, codigo,
-              practica y estado.
+              hora_fin_sesion, espacio, profesor, grupo, turno, num_equipos,
+              titulacion, modulo, codigo, practica y estado.
     material: DataFrame con categoria, material, cantidad y nota, ordenado por categoría.
     Lanza ValueError si la sesión no existe.
     """

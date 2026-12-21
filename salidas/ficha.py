@@ -80,12 +80,19 @@ class GeneradorFicha:
         izquierda = pdf.l_margin
         ancho = pdf.epw  # ancho útil: 210 mm - márgenes = 180 mm
 
-        # --- Arriba a la izquierda: horario, espacio y profesor -------------------------
+        # --- Arriba a la izquierda: horario, espacio, profesor y grupo -----------------
         y_inicio = pdf.get_y()
         self._dato(pdf, "Horario",
                    f"{cabecera['hora_inicio_sesion']} - {cabecera['hora_fin_sesion']}")
         self._dato(pdf, "Espacio", cabecera["espacio"])
         self._dato(pdf, "Profesor", cabecera["profesor"])
+        # Grupo y turno; los equipos solo si son más de uno (las cantidades de la
+        # tabla ya vienen multiplicadas por num_equipos).
+        grupo = f"{cabecera['grupo']} ({cabecera['turno']})"
+        equipos = int(cabecera["num_equipos"])
+        if equipos > 1:
+            grupo += f" · {equipos} equipos"
+        self._dato(pdf, "Grupo", grupo)
         y_fin_izquierda = pdf.get_y()
 
         # --- Arriba a la derecha: fecha y día --------------------------------------------

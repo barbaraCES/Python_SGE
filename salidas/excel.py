@@ -19,6 +19,7 @@ class ExportadorExcel:
     CABECERAS_SESIONES = {
         "id_sesion": "Sesión", "fecha_sesion": "Fecha", "hora_inicio_sesion": "Inicio",
         "hora_fin_sesion": "Fin", "espacio": "Espacio", "profesor": "Profesor",
+        "grupo": "Grupo", "turno": "Turno", "num_equipos": "Equipos",
         "titulacion": "Titulación", "modulo": "Módulo", "codigo": "Código",
         "practica": "Práctica", "estado": "Estado",
     }
