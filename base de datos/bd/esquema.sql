@@ -68,8 +68,9 @@ CREATE TABLE IF NOT EXISTS plantilla_practica (
     id_plantilla_P     INTEGER PRIMARY KEY,
     codigo_plantilla_P VARCHAR(20) NOT NULL UNIQUE,
     nombre_plantilla_P VARCHAR(45),
-    tipo               VARCHAR(45) NOT NULL,
+    tipo               VARCHAR(20) NOT NULL DEFAULT 'clase',
     id_modulo          INTEGER,            -- admite NULL: muchas hojas solo indican el área
+    CONSTRAINT ck_plantilla_tipo CHECK (tipo IN ('clase', 'examen', 'repaso', 'evento')),
     FOREIGN KEY (id_modulo) REFERENCES modulo (id_modulo) ON DELETE RESTRICT
 );
 

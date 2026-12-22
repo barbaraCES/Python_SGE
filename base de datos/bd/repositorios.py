@@ -13,6 +13,12 @@ B (interfaz) y C (salidas) solo llaman a estos métodos; nunca escriben SQL.
 
 from datetime import date, timedelta
 
+# Valores permitidos por los CHECK del esquema, para los desplegables de la interfaz.
+# Si se cambia una lista aquí, hay que cambiar también su CHECK en esquema.sql.
+TIPOS_PLANTILLA = ("clase", "examen", "repaso", "evento")
+ESTADOS_SESION = ("borrador", "pendiente", "confirmada", "cancelada")
+TURNOS = ("diurno", "vespertino")
+
 
 class RepoBase:
     """

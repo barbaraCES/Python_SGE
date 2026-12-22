@@ -150,12 +150,12 @@ INSERT INTO material (id_material, nombre_material, stock_total, en_reparacion, 
 -- -------------------------------------------------------------
 
 INSERT INTO plantilla_practica (id_plantilla_P, codigo_plantilla_P, nombre_plantilla_P, tipo, id_modulo) VALUES
-    (1, 'M01 AMV', NULL,                       'clases prácticas', 1),   -- hoja real (sin nombre)
-    (2, 'IS 01',   'Montaje mesas analógicas', 'clases prácticas', 3),   -- hoja real
-    (3, '04 DSLR', 'Operativa DSLR',           'clases prácticas', 2),
-    (4, 'PDH 10',  'Noticia',                  'clases prácticas', NULL), -- la hoja solo indica el área
-    (5, 'CA 01',   'Casting',                  'clases prácticas', NULL), -- la hoja solo indica el área
-    (6, 'VINILOS', 'Vinilos',                  'clases prácticas', 1);
+    (1, 'M01 AMV', NULL,                       'clase',            1),   -- hoja real (sin nombre)
+    (2, 'IS 01',   'Montaje mesas analógicas', 'clase',            3),   -- hoja real
+    (3, '04 DSLR', 'Operativa DSLR',           'clase',            2),
+    (4, 'PDH 10',  'Noticia',                  'clase',            NULL), -- la hoja solo indica el área
+    (5, 'CA 01',   'Casting',                  'clase',            NULL), -- la hoja solo indica el área
+    (6, 'VINILOS', 'Vinilos',                  'clase',            1);
 
 -- (id_plantilla_P, id_material, cantidad, nota)
 INSERT INTO plantilla_material (id_plantilla_P, id_material, cantidad, nota) VALUES
